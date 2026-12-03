@@ -22,12 +22,13 @@ jobs:
         uses: NuGet/setup-nuget@v2
 
       - name: Restore NuGet packages for Client
+        shell: pwsh
         run: |
-          if exist "packages" (
+          if (Test-Path "packages") {
             nuget restore Client -Source "packages;https://api.nuget.org/v3/index.json"
-          ) else (
+          } else {
             nuget restore Client
-          )
+          }
 
       - name: Build Client (Release)
         run: msbuild Client\Client.csproj /p:Configuration=Release /p:Platform="x64" /m
