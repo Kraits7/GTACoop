@@ -41,15 +41,13 @@ jobs:
             exit 1
           }
           Write-Host "Building $($proj.FullName)"
-          msbuild $proj.FullName /p:Configuration=Release /p:Platform="x64" /m
+          msbuild $proj.FullName /p:Configuration=Release /p:OutputPath="$($PWD)\out\Client\Release\" /m
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: GTACoOp-Client-Release-x64
+          name: GTACoOp-Client-Release
           path: |
-            Client/**/bin/Release/**/*.dll
-            Client/**/bin/Release/**/*.pdb
-            Client/**/bin/x64/Release/**/*.dll
-            Client/**/bin/x64/Release/**/*.pdb
+            out/Client/Release/**/*.dll
+            out/Client/Release/**/*.pdb
           if-no-files-found: warn
