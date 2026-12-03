@@ -313,32 +313,41 @@ namespace GTACoOp
                     {
                         Function.Call(Hash.SET_VEHICLE_COLOURS, MainVehicle, VehiclePrimaryColor, VehicleSecondaryColor);
                         MainVehicle.Mods.Livery = Livery;
-
                         MainVehicle.Quaternion = VehicleRotation;
                         MainVehicle.IsInvincible = true;
-                        Character.SetIntoVehicle(MainVehicle, (VehicleSeat)VehicleSeat);
 
-                        /*if (_playerSeat != -2 && !Game.Player.Character.IsInVehicle(_mainVehicle))
-                        { // TODO: Fix me.
-                            Game.Player.Character.Task.WarpIntoVehicle(_mainVehicle, (VehicleSeat)_playerSeat);
-                        }*/
+                        if (Character.IsInRange(MainVehicle.Position, 6f))
+                        {
+                            Character.Task.EnterVehicle(MainVehicle, (VehicleSeat)VehicleSeat, 4000, 1.0f, 0);
+                        }
+                        else
+                        {
+                            Character.SetIntoVehicle(MainVehicle, (VehicleSeat)VehicleSeat);
+                        }
                     }
 
                     _lastVehicle = true;
                     _justEnteredVeh = true;
                     _enterVehicleStarted = DateTime.Now;
-                    return;
                 }
 
-                if (_lastVehicle && _justEnteredVeh && IsInVehicle && !Character.IsInVehicle(MainVehicle) && DateTime.Now.Subtract(_enterVehicleStarted).TotalSeconds <= 4)
+                if (_lastVehicle && _justEnteredVeh && IsInVehicle && !Character.IsInVehicle(MainVehicle))
                 {
-                    return;
+                    if (DateTime.Now.Subtract(_enterVehicleStarted).TotalSeconds > 3.5)
+                    {
+                        Character.SetIntoVehicle(MainVehicle, (VehicleSeat)VehicleSeat);
+                        _justEnteredVeh = false;
+                    }
                 }
-                _justEnteredVeh = false;
+                else
+                {
+                    _justEnteredVeh = false;
+                }
 
                 if (_lastVehicle && !IsInVehicle && MainVehicle != null)
                 {
-                    if (Character != null) Character.Task.LeaveVehicle(MainVehicle, true);
+                    if (Character != null && Character.IsInVehicle())
+                        Character.Task.LeaveVehicle(MainVehicle, false);
                 }
 
                 Character.Health = PedHealth;
@@ -570,43 +579,52 @@ namespace GTACoOp
                                 AimCoords.Z, 1500, (uint) FiringPattern.FullAuto);
                         }
 
-                        if (!IsAiming && !IsShooting && !IsJumping && !IsInParachuteFreeFall)
-                        {
-                            float distance = Character.Position.DistanceTo(Position);
-                            if (distance <= 0.15f || distance > 7.0f) // Still or too far away
-                            {
-                                if (distance > 7.0f)
-                                {
-                                    Character.Position = dest - new Vector3(0, 0, 1f);
-                                    Character.Quaternion = Rotation;
-                                }
-                            }
-                            else if (distance <= 1.25f) // Walking
-                            {
-                                Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 1.0f, -1, Character.Heading, 0.0f);
-                                Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 1.0f);
-                            }
-                            else if (distance > 1.75f) // Sprinting
-                            {
-                                Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 3.0f, -1, Character.Heading, 2.0f);
-                                Function.Call(Hash.SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER, Character, 1.49f);
-                                Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 3.0f);
-                            }
-                            else // Running
-                            {
-                                Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 4.0f, -1, Character.Heading, 1.0f);
-                                Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 2.0f);
-                            }
-                        }
-
-                        if (IsInParachuteFreeFall)
+if (IsFalling || IsInParachuteFreeFall)
                         {
                             if (!Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, Character))
                                 Function.Call(Hash.TASK_SKY_DIVE, Character);
-                            Character.Position = dest - new Vector3(0, 0, 1f);
-                            Character.Quaternion = Rotation;
+
+                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.3f);
+
+                            if (Character.Position.DistanceTo(dest) > 5.0f)
+                            {
+                                Character.PositionNoOffset = dest;
+                            }
                         }
-                    }
+                        else if (!IsAiming && !IsShooting && !IsJumping)
+                        {
+                            float distance = Character.Position.DistanceTo(Position);
+                            if (distance > 7.0f)
+                            {
+                                Character.PositionNoOffset = dest;
+                                Character.Quaternion = Rotation;
+                            }
+                            else if (distance > 0.15f)
+                            {
+                                Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.35f);
+
+                                if (distance <= 1.25f) // Walking
+                                {
+                                    Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 1.0f, -1, Character.Heading, 0.0f);
+                                    Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 1.0f);
+                                }
+                                else if (distance > 1.75f) // Sprinting
+                                {
+                                    Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 3.0f, -1, Character.Heading, 2.0f);
+                                    Function.Call(Hash.SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER, Character, 1.49f);
+                                    Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 3.0f);
+                                }
+                                else // Running
+                                {
+                                    Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 4.0f, -1, Character.Heading, 1.0f);
+                                    Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 2.0f);
+                                }
+                            }
+                            else
+                            {
+                                Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.25f);
+                            }
+                        }
                     _lastJumping = IsJumping;
                     _lastShooting = IsShooting;
                     _lastAiming = IsAiming;
