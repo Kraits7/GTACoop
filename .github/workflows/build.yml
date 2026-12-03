@@ -21,15 +21,16 @@ jobs:
       - name: Setup NuGet
         uses: NuGet/setup-nuget@v2
 
-      - name: Restore NuGet packages for Client
+      - name: Restore packages for Client
         shell: pwsh
         run: |
-          if (Test-Path "packages") {
-            nuget restore Client -Source "packages;https://api.nuget.org/v3/index.json"
+          if (Test-Path "Client\Client.csproj") {
+            dotnet restore "Client\Client.csproj"
           } else {
-            nuget restore Client
+            Get-ChildItem -Path "Client" -Filter "*.csproj" | ForEach-Object {
+              dotnet restore $_.FullName
+            }
           }
-
       - name: Build Client (Release)
         run: msbuild Client\Client.csproj /p:Configuration=Release /p:Platform="x64" /m
 
