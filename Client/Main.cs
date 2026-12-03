@@ -733,6 +733,8 @@ namespace GTACoOp
                     obj.Flag |= (byte)PedDataFlags.IsShooting;
                 if (Function.Call<bool>(Hash.IS_PED_JUMPING, player.Handle))
                     obj.Flag |= (byte)PedDataFlags.IsJumping;
+                if (Function.Call<bool>(Hash.IS_PED_FALLING, player.Handle))
+                    obj.Flag |= (byte)PedDataFlags.IsFalling;
                 if (Function.Call<int>(Hash.GET_PED_PARACHUTE_STATE, Game.Player.Character.Handle) == 2)
                     obj.Flag |= (byte)PedDataFlags.IsParachuteOpen;
                 if (Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, player.Handle))
