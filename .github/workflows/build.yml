@@ -31,6 +31,7 @@ jobs:
               dotnet restore $_.FullName
             }
           }
+          
       - name: Build Client (Release)
         run: msbuild Client\Client.csproj /p:Configuration=Release /p:Platform="x64" /m
 
