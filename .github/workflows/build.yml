@@ -33,7 +33,15 @@ jobs:
           }
           
       - name: Build Client (Release)
-        run: msbuild Client\Client.csproj /p:Configuration=Release /p:Platform="x64" /m
+        shell: pwsh
+        run: |
+          $proj = Get-ChildItem -Path "Client" -Filter "*.csproj" | Select-Object -First 1
+          if (-not $proj) {
+            Write-Error "No .csproj found in Client directory"
+            exit 1
+          }
+          Write-Host "Building $($proj.FullName)"
+          msbuild $proj.FullName /p:Configuration=Release /p:Platform="x64" /m
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -42,4 +50,6 @@ jobs:
           path: |
             Client/**/bin/Release/**/*.dll
             Client/**/bin/Release/**/*.pdb
+            Client/**/bin/x64/Release/**/*.dll
+            Client/**/bin/x64/Release/**/*.pdb
           if-no-files-found: warn
