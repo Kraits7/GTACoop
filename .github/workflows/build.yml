@@ -1,4 +1,4 @@
-name: Build GTACoOp
+name: Build GTACoOp Client
 
 on:
   push:
@@ -21,18 +21,22 @@ jobs:
       - name: Setup NuGet
         uses: NuGet/setup-nuget@v2
 
-      - name: Restore NuGet packages
-        run: nuget restore GTACoOp.sln
+      - name: Restore NuGet packages for Client
+        run: |
+          if exist "packages" (
+            nuget restore Client -Source "packages;https://api.nuget.org/v3/index.json"
+          ) else (
+            nuget restore Client
+          )
 
-      - name: Build solution (Release)
-        run: msbuild GTACoOp.sln /p:Configuration=Release /p:Platform="x64" /m
+      - name: Build Client (Release)
+        run: msbuild Client\Client.csproj /p:Configuration=Release /p:Platform="x64" /m
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: GTACoOp-Release-x64
+          name: GTACoOp-Client-Release-x64
           path: |
-            **/bin/Release/**/*.dll
-            **/bin/Release/**/*.pdb
-            **/bin/Release/**/*.exe
+            Client/**/bin/Release/**/*.dll
+            Client/**/bin/Release/**/*.pdb
           if-no-files-found: warn
