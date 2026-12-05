@@ -95,28 +95,28 @@ namespace GTACoOp
         private static bool _strictAntiEsc = false;
 
         // Verified GTA V 64-bit native hashes
-        private const Hash N_IS_PED_RAGDOLL = (Hash)0x47E4E977581C5B55;
-        private const Hash N_SET_PED_TO_RAGDOLL = (Hash)0xAE99FB955581844A;
-        private const Hash N_IS_ENTITY_ON_FIRE = (Hash)0x28D3FED7190D3A0B;
-        private const Hash N_IS_PED_RELOADING = (Hash)0x24B100C68C645951;
-        private const Hash N_IS_PED_IN_MELEE_COMBAT = (Hash)0x4E209B2C1EAD5159;
-        private const Hash N_GET_PED_STEALTH_MOVEMENT = (Hash)0x7C2AC9CA66575FBF;
-        private const Hash N_IS_PED_IN_COVER = (Hash)0x60DFD0691A170B88;
-        private const Hash N_IS_PED_IN_COVER_FACING_LEFT = (Hash)0x845333B3150583AB;
-        private const Hash N_IS_PED_SWIMMING = (Hash)0x9DE327631295B4C2;
-        private const Hash N_IS_PED_SWIMMING_UNDER_WATER = (Hash)0xC024869A53992F34;
-        private const Hash N_IS_PED_DIVING = (Hash)0x5527B8246FEF9B11;
-        private const Hash N_IS_PED_CLIMBING = (Hash)0x53E8CB4F48BFE623;
-        private const Hash N_IS_PED_VAULTING = (Hash)0x117C70D1F5730B5E;
-        private const Hash N_IS_PED_GETTING_UP = (Hash)0x2A74E1D5F2F00EEC;
-        private const Hash N_IS_PED_WALKING = (Hash)0xDE4C184B2B9B071A;
-        private const Hash N_IS_PED_RUNNING = (Hash)0xC5286FFC176F28A2;
-        private const Hash N_IS_PED_SPRINTING = (Hash)0x57E457CD2C0FC168;
-        private const Hash N_GET_IS_TASK_ACTIVE = (Hash)0xB0760331C7AA4155;
-        private const Hash N_IS_ENTITY_IN_AIR = (Hash)0x886E37EC497200B6;
-        private const Hash N_IS_PAUSE_MENU_ACTIVE = (Hash)0xB0034A223497FFCB;
-        private const Hash N_SET_FRONTEND_ACTIVE = (Hash)0x745711A75AB09277;
-        private const Hash N_DISABLE_CONTROL_ACTION = (Hash)0xFE99B66D079CF6BC;
+        private const Hash N_IS_PED_RAGDOLL = Hash.IS_PED_RAGDOLL;
+        private const Hash N_SET_PED_TO_RAGDOLL = Hash.SET_PED_TO_RAGDOLL;
+        private const Hash N_IS_ENTITY_ON_FIRE = Hash.IS_ENTITY_ON_FIRE;
+        private const Hash N_IS_PED_RELOADING = Hash.IS_PED_RELOADING;
+        private const Hash N_IS_PED_IN_MELEE_COMBAT = Hash.IS_PED_IN_MELEE_COMBAT;
+        private const Hash N_GET_PED_STEALTH_MOVEMENT = Hash.GET_PED_STEALTH_MOVEMENT;
+        private const Hash N_IS_PED_IN_COVER = Hash.IS_PED_IN_COVER;
+        private const Hash N_IS_PED_IN_COVER_FACING_LEFT = Hash.IS_PED_IN_COVER_FACING_LEFT;
+        private const Hash N_IS_PED_SWIMMING = Hash.IS_PED_SWIMMING;
+        private const Hash N_IS_PED_SWIMMING_UNDER_WATER = Hash.IS_PED_SWIMMING_UNDER_WATER;
+        private const Hash N_IS_PED_DIVING = Hash.IS_PED_DIVING;
+        private const Hash N_IS_PED_CLIMBING = Hash.IS_PED_CLIMBING;
+        private const Hash N_IS_PED_VAULTING = Hash.IS_PED_VAULTING;
+        private const Hash N_IS_PED_GETTING_UP = Hash.IS_PED_GETTING_UP;
+        private const Hash N_IS_PED_WALKING = Hash.IS_PED_WALKING;
+        private const Hash N_IS_PED_RUNNING = Hash.IS_PED_RUNNING;
+        private const Hash N_IS_PED_SPRINTING = Hash.IS_PED_SPRINTING;
+        private const Hash N_GET_IS_TASK_ACTIVE = Hash.GET_IS_TASK_ACTIVE;
+        private const Hash N_IS_ENTITY_IN_AIR = Hash.IS_ENTITY_IN_AIR;
+        private const Hash N_IS_PAUSE_MENU_ACTIVE = Hash.IS_PAUSE_MENU_ACTIVE;
+        private const Hash N_SET_FRONTEND_ACTIVE = Hash.SET_FRONTEND_ACTIVE;
+        private const Hash N_DISABLE_CONTROL_ACTION = Hash.DISABLE_CONTROL_ACTION;
 
 #if VOICE
         // NAUDIO
