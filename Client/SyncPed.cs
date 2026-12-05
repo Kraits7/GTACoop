@@ -625,6 +625,7 @@ if (IsFalling || IsInParachuteFreeFall)
                                 Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.25f);
                             }
                         }
+                    }
                     _lastJumping = IsJumping;
                     _lastShooting = IsShooting;
                     _lastAiming = IsAiming;
