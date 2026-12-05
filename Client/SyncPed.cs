@@ -367,8 +367,9 @@ namespace GTACoOp
                 {
                     _lastLocalDamageTime = now;
 
-                    int wepHash = (int)localPlayer.Weapons.Current.Hash;
-                    bool isMelee = wepHash == (int)WeaponHash.Unarmed ||
+                    WeaponHash currentWeapon = localPlayer.Weapons.Current.Hash;
+                        int wepHash = unchecked((int)currentWeapon);
+                        bool isMelee = currentWeapon == WeaponHash.Unarmed ||
                                    (!localPlayer.IsShooting && Character.Position.DistanceTo(localPlayer.Position) < 2.8f);
 
                     int damage = lostHealth > 0 ? lostHealth : (isMelee ? 15 : 20);
