@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using GTA;
 using GTA.Math;
@@ -150,7 +150,7 @@ namespace GTACoOp
         IsShooting = 1 << 1,
         IsAiming = 1 << 2,
         IsParachuteOpen = 1 << 3,
-        IsInParachuteFreeFall = 1 << 4
+        IsInParachuteFreeFall = 1 << 4,
         IsFalling = 1 << 5
     }
 
@@ -187,7 +187,7 @@ namespace GTACoOp
         [ProtoMember(1)]
         public long Id { get; set; }
     }
-    
+
     [ProtoContract]
     public class LVector3
     {
