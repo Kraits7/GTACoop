@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -72,6 +72,7 @@ namespace GTACoOp
 
         public bool IsParachuteOpen;
         public bool IsInParachuteFreeFall;
+        public bool IsFalling;
 
         public double AverageLatency
         {
@@ -154,6 +155,7 @@ namespace GTACoOp
         private DateTime _secondToLastUpdateReceived;
         private bool _lastShooting;
         private bool _lastJumping;
+        private bool _lastInParachuteFreeFall;
         private bool _blip;
         private bool _justEnteredVeh;
         private DateTime _lastHornPress = DateTime.Now;
@@ -213,7 +215,7 @@ namespace GTACoOp
                         _mainBlip = null;
                     }
                 }
-                else if(!inRange && _isStreamedIn)
+                else if (!inRange && _isStreamedIn)
                 {
                     Clear();
                     _isStreamedIn = false;
@@ -228,11 +230,10 @@ namespace GTACoOp
                         _mainBlip.Scale = 0.8f;
                         SetBlipName(_mainBlip, Name == null ? "<nameless>" : Name);
                     }
-                    if(_blip && _mainBlip != null)
+                    if (_blip && _mainBlip != null)
                         _mainBlip.Position = gPos;
                     return;
                 }
-
 
                 if (Character == null || !Character.Exists() || (!Character.IsInRange(gPos, hRange) && Game.GameTime - LastUpdateReceived < 5000) || Character.Model.Hash != ModelHash || (Character.IsDead && PedHealth > 0))
                 {
@@ -377,6 +378,8 @@ namespace GTACoOp
 
                 if (IsInVehicle)
                 {
+                    _lastInParachuteFreeFall = false;
+
                     var responsible = GetResponsiblePed(MainVehicle);
                     if (responsible != null && responsible.Handle == Character.Handle)
                     {
@@ -512,9 +515,9 @@ namespace GTACoOp
                                     PedProps.ContainsKey(i + 12) ? PedProps[i + 12] : 0,
                                     PedProps.ContainsKey(i + 24) ? PedProps[i + 24] : 0);
 
-                    if (Character.Weapons.Current.Hash != (WeaponHash) CurrentWeapon)
+                    if (Character.Weapons.Current.Hash != (WeaponHash)CurrentWeapon)
                     {
-                        var wep = Character.Weapons.Give((WeaponHash) CurrentWeapon, 9999, true, true);
+                        var wep = Character.Weapons.Give((WeaponHash)CurrentWeapon, 9999, true, true);
                         Character.Weapons.Select(wep);
                     }
 
@@ -553,11 +556,11 @@ namespace GTACoOp
                         }
 
                         const int threshold = 50;
-                        if (IsAiming && !IsShooting && !Character.IsInRange(Position, 0.5f) && _switch%threshold == 0)
+                        if (IsAiming && !IsShooting && !Character.IsInRange(Position, 0.5f) && _switch % threshold == 0)
                         {
                             Function.Call(Hash.TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD, Character.Handle, dest.X, dest.Y,
                                 dest.Z, AimCoords.X, AimCoords.Y, AimCoords.Z, 2f, 0, 0x3F000000, 0x40800000, 1, 512, 0,
-                                (uint) FiringPattern.FullAuto);
+                                (uint)FiringPattern.FullAuto);
                         }
                         else if (IsAiming && !IsShooting && Character.IsInRange(Position, 0.5f))
                         {
@@ -566,69 +569,104 @@ namespace GTACoOp
 
                         if (!Character.IsInRange(Position, 0.5f) &&
                             ((IsShooting && !_lastShooting) ||
-                             (IsShooting && _lastShooting && _switch%(threshold*2) == 0)))
+                             (IsShooting && _lastShooting && _switch % (threshold * 2) == 0)))
                         {
                             Function.Call(Hash.TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD, Character.Handle, dest.X, dest.Y,
                                 dest.Z, AimCoords.X, AimCoords.Y, AimCoords.Z, 2f, 1, 0x3F000000, 0x40800000, 1, 0, 0,
-                                (uint) FiringPattern.FullAuto);
+                                (uint)FiringPattern.FullAuto);
                         }
                         else if ((IsShooting && !_lastShooting) ||
-                                 (IsShooting && _lastShooting && _switch%(threshold/2) == 0))
+                                 (IsShooting && _lastShooting && _switch % (threshold / 2) == 0))
                         {
                             Function.Call(Hash.TASK_SHOOT_AT_COORD, Character.Handle, AimCoords.X, AimCoords.Y,
-                                AimCoords.Z, 1500, (uint) FiringPattern.FullAuto);
+                                AimCoords.Z, 1500, (uint)FiringPattern.FullAuto);
                         }
 
-if (IsFalling || IsInParachuteFreeFall)
+                        if (IsInParachuteFreeFall)
                         {
-                            if (!Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, Character))
-                                Function.Call(Hash.TASK_SKY_DIVE, Character);
+                            if (!Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, Character.Handle))
+                            {
+                                Function.Call(Hash.TASK_SKY_DIVE, Character.Handle, true);
+                            }
 
-                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.3f);
+                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.35f);
 
-                            if (Character.Position.DistanceTo(dest) > 5.0f)
+                            float freeFallDist = Character.Position.DistanceTo(dest);
+                            if (freeFallDist > 5.0f)
                             {
                                 Character.PositionNoOffset = dest;
                             }
+                            else if (freeFallDist > 0.1f)
+                            {
+                                Character.PositionNoOffset = Character.Position + (dest - Character.Position) * 0.35f;
+                            }
                         }
-                        else if (!IsAiming && !IsShooting && !IsJumping)
+                        else if (IsFalling)
                         {
-                            float distance = Character.Position.DistanceTo(Position);
-                            if (distance > 7.0f)
+                            if (_lastInParachuteFreeFall)
+                            {
+                                Character.Task.ClearAllImmediately();
+                            }
+
+                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.35f);
+
+                            float fallDist = Character.Position.DistanceTo(dest);
+                            if (fallDist > 5.0f)
                             {
                                 Character.PositionNoOffset = dest;
-                                Character.Quaternion = Rotation;
-                            }
-                            else if (distance > 0.15f)
-                            {
-                                Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.35f);
-
-                                if (distance <= 1.25f) // Walking
-                                {
-                                    Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 1.0f, -1, Character.Heading, 0.0f);
-                                    Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 1.0f);
-                                }
-                                else if (distance > 1.75f) // Sprinting
-                                {
-                                    Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 3.0f, -1, Character.Heading, 2.0f);
-                                    Function.Call(Hash.SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER, Character, 1.49f);
-                                    Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 3.0f);
-                                }
-                                else // Running
-                                {
-                                    Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character, Position.X, Position.Y, Position.Z, 4.0f, -1, Character.Heading, 1.0f);
-                                    Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character, 2.0f);
-                                }
                             }
                             else
                             {
-                                Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.25f);
+                                Character.Velocity = (dest - Character.Position) * 8.0f;
+                            }
+                        }
+                        else
+                        {
+                            if (_lastInParachuteFreeFall && Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, Character.Handle))
+                            {
+                                Character.Task.ClearAllImmediately();
+                            }
+
+                            if (!IsAiming && !IsShooting && !IsJumping)
+                            {
+                                float distance = Character.Position.DistanceTo(Position);
+                                if (distance > 7.0f)
+                                {
+                                    Character.PositionNoOffset = dest;
+                                    Character.Quaternion = Rotation;
+                                }
+                                else if (distance > 0.15f)
+                                {
+                                    Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.35f);
+
+                                    if (distance <= 1.25f) // Walking
+                                    {
+                                        Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character.Handle, Position.X, Position.Y, Position.Z, 1.0f, -1, Character.Heading, 0.0f);
+                                        Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character.Handle, 1.0f);
+                                    }
+                                    else if (distance > 1.75f) // Sprinting
+                                    {
+                                        Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character.Handle, Position.X, Position.Y, Position.Z, 3.0f, -1, Character.Heading, 2.0f);
+                                        Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character.Handle, 3.0f);
+                                    }
+                                    else // Running
+                                    {
+                                        Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character.Handle, Position.X, Position.Y, Position.Z, 4.0f, -1, Character.Heading, 1.0f);
+                                        Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character.Handle, 2.0f);
+                                    }
+                                }
+                                else
+                                {
+                                    Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.25f);
+                                }
                             }
                         }
                     }
+
                     _lastJumping = IsJumping;
                     _lastShooting = IsShooting;
                     _lastAiming = IsAiming;
+                    _lastInParachuteFreeFall = IsInParachuteFreeFall;
                 }
                 _lastVehicle = IsInVehicle;
             }
@@ -700,6 +738,8 @@ if (IsFalling || IsInParachuteFreeFall)
         {
             try
             {
+                _lastInParachuteFreeFall = false;
+
                 if (Character != null)
                 {
                     Character.Model.MarkAsNoLongerNeeded();
@@ -720,7 +760,8 @@ if (IsFalling || IsInParachuteFreeFall)
                     _parachuteProp.Delete();
                     _parachuteProp = null;
                 }
-            } catch (Exception ex)
+            }
+            catch (Exception ex)
             {
                 Notification.Show("Clear sync error: " + ex.Message);
             }
