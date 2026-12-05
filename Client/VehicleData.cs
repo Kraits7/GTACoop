@@ -151,6 +151,7 @@ namespace GTACoOp
         IsAiming = 1 << 2,
         IsParachuteOpen = 1 << 3,
         IsInParachuteFreeFall = 1 << 4
+        IsFalling = 1 << 5
     }
 
     [ProtoContract]
