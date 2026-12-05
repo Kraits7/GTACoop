@@ -27,6 +27,7 @@ namespace GTACoOp
         VoiceChatData = 16,
         WorldCleanUpRequest = 17,
         PluginMessage = 18,
+        PlayerHit = 19,
     }
 
     public enum ScriptVersion // Please only increment this/add versions on changes that may break the protocol.
@@ -154,6 +155,30 @@ namespace GTACoOp
         IsFalling = 1 << 5
     }
 
+    [Flags]
+    public enum PedExtendedFlags : uint
+    {
+        None = 0,
+        IsRagdoll = 1u << 0,
+        IsDead = 1u << 1,
+        IsOnFire = 1u << 2,
+        IsReloading = 1u << 3,
+        IsInMeleeCombat = 1u << 4,
+        IsStealth = 1u << 5,
+        IsInCover = 1u << 6,
+        IsCoverFacingLeft = 1u << 7,
+        IsSwimming = 1u << 8,
+        IsSwimmingUnderWater = 1u << 9,
+        IsDiving = 1u << 10,
+        IsClimbing = 1u << 11,
+        IsVaulting = 1u << 12,
+        IsOnLadder = 1u << 13,
+        IsGettingUp = 1u << 14,
+        IsWalking = 1u << 15,
+        IsRunning = 1u << 16,
+        IsSprinting = 1u << 17
+    }
+
     [ProtoContract]
     public class PedData
     {
@@ -179,6 +204,33 @@ namespace GTACoOp
         public Dictionary<int, int> PedProps { get; set; }
         [ProtoMember(11)]
         public byte? Flag { get; set; } = 0;
+        [ProtoMember(12)]
+        public LVector3 Velocity { get; set; }
+        [ProtoMember(13)]
+        public uint ExtendedFlag { get; set; }
+        [ProtoMember(14)]
+        public float MoveBlendRatio { get; set; }
+        [ProtoMember(15)]
+        public int Armor { get; set; }
+    }
+
+    [ProtoContract]
+    public class PlayerHitData
+    {
+        [ProtoMember(1)]
+        public long TargetId { get; set; }
+        [ProtoMember(2)]
+        public long AttackerId { get; set; }
+        [ProtoMember(3)]
+        public int Damage { get; set; }
+        [ProtoMember(4)]
+        public LVector3 Impulse { get; set; }
+        [ProtoMember(5)]
+        public byte HitType { get; set; }
+        [ProtoMember(6)]
+        public int WeaponHash { get; set; }
+        [ProtoMember(7)]
+        public int RagdollDuration { get; set; }
     }
 
     [ProtoContract]
