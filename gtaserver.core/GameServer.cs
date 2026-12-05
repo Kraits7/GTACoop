@@ -959,6 +959,35 @@ namespace GTAServer
                 // The following is normally only received on the client.
                 case PacketType.PlayerDisconnect:
                     break;
+                case PacketType.PlayerHit:
+                    {
+                        var len = msg.ReadInt32();
+                        var hitData = Util.DeserializeBinary<PlayerHitData>(msg.ReadBytes(len));
+                        if (hitData != null)
+                        {
+                            hitData.AttackerId = client.NetConnection.RemoteUniqueIdentifier;
+                            hitData.Damage = Math.Clamp(hitData.Damage, 0, 200);
+                            hitData.RagdollDuration = Math.Clamp(hitData.RagdollDuration, 0, 5000);
+
+                            Client target = null;
+                            lock (Clients)
+                            {
+                                target = Clients.FirstOrDefault(c => c?.NetConnection != null &&
+                                    c.NetConnection.RemoteUniqueIdentifier == hitData.TargetId);
+                            }
+
+                            if (target != null && target != client)
+                            {
+                                var outBin = Util.SerializeBinary(hitData);
+                                var outMsg = Server.CreateMessage();
+                                outMsg.Write((int)PacketType.PlayerHit);
+                                outMsg.Write(outBin.Length);
+                                outMsg.Write(outBin);
+                                target.NetConnection.SendMessage(outMsg, NetDeliveryMethod.ReliableOrdered, GetChannelForClient(target));
+                            }
+                        }
+                    }
+                    break;
                 case PacketType.DiscoveryResponse:
                     break;
                 case PacketType.ConnectionRequest:
