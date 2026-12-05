@@ -20,29 +20,29 @@ namespace GTACoOp
     public class SyncPed
     {
         // Verified GTA V 64-bit native hashes (compatible with all SHVDN3 builds)
-        private const Hash N_IS_PED_RAGDOLL = (Hash)0x47E4E977581C5B55;
-        private const Hash N_IS_PED_RUNNING_RAGDOLL_TASK = (Hash)0xE3B6097CC25AA69E;
-        private const Hash N_SET_PED_TO_RAGDOLL = (Hash)0xAE99FB955581844A;
-        private const Hash N_IS_ENTITY_ON_FIRE = (Hash)0x28D3FED7190D3A0B;
-        private const Hash N_START_ENTITY_FIRE = (Hash)0xF6A9D9708F6F23DF;
-        private const Hash N_STOP_ENTITY_FIRE = (Hash)0x7F0DD2EBBB651AFF;
-        private const Hash N_TASK_RELOAD_WEAPON = (Hash)0x62D2916F56B9CD2D;
-        private const Hash N_SET_PED_STEALTH_MOVEMENT = (Hash)0x88CBB5CEB96B7BD2;
-        private const Hash N_TASK_PUT_PED_DIRECTLY_INTO_COVER = (Hash)0x4172393E6BE1FECE;
-        private const Hash N_TASK_CLIMB = (Hash)0x89D9FCC2435112F1;
-        private const Hash N_TASK_CLIMB_LADDER = (Hash)0xB6C987F9285A3814;
-        private const Hash N_GET_IS_TASK_ACTIVE = (Hash)0xB0760331C7AA4155;
-        private const Hash N_IS_ENTITY_TOUCHING_ENTITY = (Hash)0x17FFC1B2BA35A494;
-        private const Hash N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY = (Hash)0xC86D67D52A707CF8;
-        private const Hash N_CLEAR_ENTITY_LAST_DAMAGE_ENTITY = (Hash)0xA72CD9CA74A5ECBA;
-        private const Hash N_CLEAR_PED_LAST_WEAPON_DAMAGE = (Hash)0x0E98F88A24C5F4B8;
-        private const Hash N_GET_PED_LAST_DAMAGE_BONE = (Hash)0xD75960F6BD9EA4DF;
-        private const Hash N_CLEAR_PED_LAST_DAMAGE_BONE = (Hash)0x8EF6B7AC68E2F01B;
-        private const Hash N_SET_PED_SUFFERS_CRITICAL_HITS = (Hash)0xEBD76F2359F190AC;
-        private const Hash N_SET_PED_DIES_IN_WATER = (Hash)0x56CEF0AC79073BDE;
-        private const Hash N_REQUEST_ANIM_DICT = (Hash)0xD3BD40951412FEF6;
-        private const Hash N_HAS_ANIM_DICT_LOADED = (Hash)0xD031A9162D01088C;
-        private const Hash N_TASK_PLAY_ANIM = (Hash)0xEA47FE3719165B94;
+        private const Hash N_IS_PED_RAGDOLL = Hash.IS_PED_RAGDOLL;
+        private const Hash N_IS_PED_RUNNING_RAGDOLL_TASK = Hash.IS_PED_RUNNING_RAGDOLL_TASK;
+        private const Hash N_SET_PED_TO_RAGDOLL = Hash.SET_PED_TO_RAGDOLL;
+        private const Hash N_IS_ENTITY_ON_FIRE = Hash.IS_ENTITY_ON_FIRE;
+        private const Hash N_START_ENTITY_FIRE = Hash.START_ENTITY_FIRE;
+        private const Hash N_STOP_ENTITY_FIRE = Hash.STOP_ENTITY_FIRE;
+        private const Hash N_TASK_RELOAD_WEAPON = Hash.TASK_RELOAD_WEAPON;
+        private const Hash N_SET_PED_STEALTH_MOVEMENT = Hash.SET_PED_STEALTH_MOVEMENT;
+        private const Hash N_TASK_PUT_PED_DIRECTLY_INTO_COVER = Hash.TASK_PUT_PED_DIRECTLY_INTO_COVER;
+        private const Hash N_TASK_CLIMB = Hash.TASK_CLIMB;
+        private const Hash N_TASK_CLIMB_LADDER = Hash.TASK_CLIMB_LADDER;
+        private const Hash N_GET_IS_TASK_ACTIVE = Hash.GET_IS_TASK_ACTIVE;
+        private const Hash N_IS_ENTITY_TOUCHING_ENTITY = Hash.IS_ENTITY_TOUCHING_ENTITY;
+        private const Hash N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY = Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY;
+        private const Hash N_CLEAR_ENTITY_LAST_DAMAGE_ENTITY = Hash.CLEAR_ENTITY_LAST_DAMAGE_ENTITY;
+        private const Hash N_CLEAR_PED_LAST_WEAPON_DAMAGE = Hash.CLEAR_PED_LAST_WEAPON_DAMAGE;
+        private const Hash N_GET_PED_LAST_DAMAGE_BONE = Hash.GET_PED_LAST_DAMAGE_BONE;
+        private const Hash N_CLEAR_PED_LAST_DAMAGE_BONE = Hash.CLEAR_PED_LAST_DAMAGE_BONE;
+        private const Hash N_SET_PED_SUFFERS_CRITICAL_HITS = Hash.SET_PED_SUFFERS_CRITICAL_HITS;
+        private const Hash N_SET_PED_DIES_IN_WATER = Hash.SET_PED_DIES_IN_WATER;
+        private const Hash N_REQUEST_ANIM_DICT = Hash.REQUEST_ANIM_DICT;
+        private const Hash N_HAS_ANIM_DICT_LOADED = Hash.HAS_ANIM_DICT_LOADED;
+        private const Hash N_TASK_PLAY_ANIM = Hash.TASK_PLAY_ANIM;
 
         private const int REMOTE_HEALTH_BUFFER = 10000;
 
