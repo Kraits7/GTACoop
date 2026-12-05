@@ -19,10 +19,40 @@ namespace GTACoOp
 
     public class SyncPed
     {
+        // Verified GTA V 64-bit native hashes (compatible with all SHVDN3 builds)
+        private const Hash N_IS_PED_RAGDOLL = (Hash)0x47E4E977581C5B55;
+        private const Hash N_IS_PED_RUNNING_RAGDOLL_TASK = (Hash)0xE3B6097CC25AA69E;
+        private const Hash N_SET_PED_TO_RAGDOLL = (Hash)0xAE99FB955581844A;
+        private const Hash N_IS_ENTITY_ON_FIRE = (Hash)0x28D3FED7190D3A0B;
+        private const Hash N_START_ENTITY_FIRE = (Hash)0xF6A9D9708F6F23DF;
+        private const Hash N_STOP_ENTITY_FIRE = (Hash)0x7F0DD2EBBB651AFF;
+        private const Hash N_TASK_RELOAD_WEAPON = (Hash)0x62D2916F56B9CD2D;
+        private const Hash N_SET_PED_STEALTH_MOVEMENT = (Hash)0x88CBB5CEB96B7BD2;
+        private const Hash N_TASK_PUT_PED_DIRECTLY_INTO_COVER = (Hash)0x4172393E6BE1FECE;
+        private const Hash N_TASK_CLIMB = (Hash)0x89D9FCC2435112F1;
+        private const Hash N_TASK_CLIMB_LADDER = (Hash)0xB6C987F9285A3814;
+        private const Hash N_GET_IS_TASK_ACTIVE = (Hash)0xB0760331C7AA4155;
+        private const Hash N_IS_ENTITY_TOUCHING_ENTITY = (Hash)0x17FFC1B2BA35A494;
+        private const Hash N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY = (Hash)0xC86D67D52A707CF8;
+        private const Hash N_CLEAR_ENTITY_LAST_DAMAGE_ENTITY = (Hash)0xA72CD9CA74A5ECBA;
+        private const Hash N_CLEAR_PED_LAST_WEAPON_DAMAGE = (Hash)0x0E98F88A24C5F4B8;
+        private const Hash N_GET_PED_LAST_DAMAGE_BONE = (Hash)0xD75960F6BD9EA4DF;
+        private const Hash N_CLEAR_PED_LAST_DAMAGE_BONE = (Hash)0x8EF6B7AC68E2F01B;
+        private const Hash N_SET_PED_SUFFERS_CRITICAL_HITS = (Hash)0xEBD76F2359F190AC;
+        private const Hash N_SET_PED_DIES_IN_WATER = (Hash)0x56CEF0AC79073BDE;
+        private const Hash N_REQUEST_ANIM_DICT = (Hash)0xD3BD40951412FEF6;
+        private const Hash N_HAS_ANIM_DICT_LOADED = (Hash)0xD031A9162D01088C;
+        private const Hash N_TASK_PLAY_ANIM = (Hash)0xEA47FE3719165B94;
+
+        private const int REMOTE_HEALTH_BUFFER = 10000;
+
+        public long RemoteId;
+        public bool IsNpc;
         public long Host;
         public MaxMind.GeoIP2.Responses.CountryResponse geoIP;
         public Ped Character;
         public Vector3 Position;
+        public Vector3 Velocity;
         public Quaternion Rotation;
         public bool IsInVehicle;
         public bool IsJumping;
@@ -37,6 +67,7 @@ namespace GTACoOp
 
         public int VehicleSeat;
         public int PedHealth;
+        public int PedArmor;
 
         public int VehicleHealth;
         public int VehicleHash;
@@ -74,9 +105,32 @@ namespace GTACoOp
         public bool IsInParachuteFreeFall;
         public bool IsFalling;
 
+        // Extended animation & state sync
+        public uint ExtendedFlags;
+        public float MoveBlendRatio;
+
+        public bool IsRagdoll => (ExtendedFlags & (uint)PedExtendedFlags.IsRagdoll) != 0;
+        public bool IsDeadFlag => (ExtendedFlags & (uint)PedExtendedFlags.IsDead) != 0;
+        public bool IsOnFire => (ExtendedFlags & (uint)PedExtendedFlags.IsOnFire) != 0;
+        public bool IsReloading => (ExtendedFlags & (uint)PedExtendedFlags.IsReloading) != 0;
+        public bool IsInMeleeCombat => (ExtendedFlags & (uint)PedExtendedFlags.IsInMeleeCombat) != 0;
+        public bool IsStealth => (ExtendedFlags & (uint)PedExtendedFlags.IsStealth) != 0;
+        public bool IsInCover => (ExtendedFlags & (uint)PedExtendedFlags.IsInCover) != 0;
+        public bool IsCoverFacingLeft => (ExtendedFlags & (uint)PedExtendedFlags.IsCoverFacingLeft) != 0;
+        public bool IsSwimming => (ExtendedFlags & (uint)PedExtendedFlags.IsSwimming) != 0;
+        public bool IsSwimmingUnderWater => (ExtendedFlags & (uint)PedExtendedFlags.IsSwimmingUnderWater) != 0;
+        public bool IsDiving => (ExtendedFlags & (uint)PedExtendedFlags.IsDiving) != 0;
+        public bool IsClimbing => (ExtendedFlags & (uint)PedExtendedFlags.IsClimbing) != 0;
+        public bool IsVaulting => (ExtendedFlags & (uint)PedExtendedFlags.IsVaulting) != 0;
+        public bool IsOnLadder => (ExtendedFlags & (uint)PedExtendedFlags.IsOnLadder) != 0;
+        public bool IsGettingUp => (ExtendedFlags & (uint)PedExtendedFlags.IsGettingUp) != 0;
+        public bool IsWalking => (ExtendedFlags & (uint)PedExtendedFlags.IsWalking) != 0;
+        public bool IsRunning => (ExtendedFlags & (uint)PedExtendedFlags.IsRunning) != 0;
+        public bool IsSprinting => (ExtendedFlags & (uint)PedExtendedFlags.IsSprinting) != 0;
+
         public double AverageLatency
         {
-            get { return _latencyAverager.Average(); }
+            get { return _latencyAverager.Count > 0 ? _latencyAverager.Average() : 0; }
         }
 
         public int LastUpdateReceived
@@ -115,7 +169,6 @@ namespace GTACoOp
             }
         }
 
-        private Vector3 _carPosOnUpdate;
         private Vector3 _lastVehiclePos;
         public Vector3 VehiclePosition
         {
@@ -143,22 +196,23 @@ namespace GTACoOp
                 {
                     Character.AttachedBlip.Delete();
                 }
-
-                // don't have to create the blip here, update code should take care of that
             }
         }
 
         private bool _lastVehicle;
-        private uint _switch;
         private bool _lastAiming;
         private float _lastSpeed;
-        private DateTime _secondToLastUpdateReceived;
         private bool _lastShooting;
         private bool _lastJumping;
         private bool _lastInParachuteFreeFall;
+        private bool _lastRagdoll;
+        private bool _lastStealth;
+        private bool _lastReloading;
+        private bool _lastClimbing;
+        private bool _lastInCover;
+        private bool _wasMoving;
         private bool _blip;
         private bool _justEnteredVeh;
-        private DateTime _lastHornPress = DateTime.Now;
         private RelationshipGroup _relGroup;
         private DateTime _enterVehicleStarted;
         private Vector3 _vehiclePosition;
@@ -167,11 +221,20 @@ namespace GTACoOp
 
         private Queue<double> _latencyAverager;
 
-        private int _playerSeat;
         private bool _isStreamedIn;
         private Blip _mainBlip;
         private bool _lastHorn;
         private Prop _parachuteProp;
+
+        private int _lastUpdateReceived;
+        private int _lastDisplayTime;
+        private int _lastMoveTaskTime;
+        private int _lastCombatTaskTime;
+        private int _lastMeleeAnimTime;
+        private int _lastLocalRamTime;
+        private int _lastLocalDamageTime;
+        private int _localHitIgnoreUntil;
+        private float _speed;
 
         public SyncPed(int hash, Vector3 pos, Quaternion rot, bool blip = true)
         {
@@ -179,6 +242,7 @@ namespace GTACoOp
             Rotation = rot;
             ModelHash = hash;
             _blip = blip;
+            _lastDisplayTime = Game.GameTime;
 
             _latencyAverager = new Queue<double>();
 
@@ -193,13 +257,205 @@ namespace GTACoOp
             Function.Call(Hash.END_TEXT_COMMAND_SET_BLIP_NAME, blip);
         }
 
-        private int _lastUpdateReceived;
-        private float _speed;
+        private static float Clamp(float value, float min, float max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+
+        private static float SmoothFactor(float rate, float dt)
+        {
+            return 1f - (float)Math.Exp(-rate * dt);
+        }
+
+        private Vector3 GetPredictedPosition(Vector3 basePos, Vector3 vel, float maxExtrapolationDist)
+        {
+            float timeSinceUpdate = Clamp((Game.GameTime - LastUpdateReceived) / 1000f, 0f, 0.22f);
+            float halfLatency = Clamp(Latency * 0.5f, 0f, 0.12f);
+            Vector3 offset = vel * (timeSinceUpdate + halfLatency);
+            float len = offset.Length();
+            if (len > maxExtrapolationDist && len > 0.001f)
+            {
+                offset = offset * (maxExtrapolationDist / len);
+            }
+            return basePos + offset;
+        }
+
+        private void EnsureRemotePedSetup()
+        {
+            Character.BlockPermanentEvents = true;
+            Character.RelationshipGroup = _relGroup;
+            Function.Call(N_SET_PED_SUFFERS_CRITICAL_HITS, Character.Handle, false);
+            Function.Call(N_SET_PED_DIES_IN_WATER, Character.Handle, false);
+
+            if (!IsNpc && RemoteId != 0)
+            {
+                // High buffered HP so local bullets/melee/cars trigger real GTA damage events without accidentally killing remote ped
+                Character.IsInvincible = false;
+                Character.MaxHealth = REMOTE_HEALTH_BUFFER;
+                Character.Health = REMOTE_HEALTH_BUFFER;
+            }
+            else
+            {
+                Character.IsInvincible = true;
+            }
+
+            Character.CanRagdoll = false;
+        }
+
+        private void CheckLocalHits()
+        {
+            if (IsNpc || RemoteId == 0 || Character == null || !Character.Exists() || Character.IsDead)
+                return;
+
+            Ped localPlayer = Game.Player.Character;
+            if (localPlayer == null || !localPlayer.Exists())
+                return;
+
+            int now = Game.GameTime;
+
+            // 1. Vehicle Ram Hit Detection
+            if (!IsInVehicle && localPlayer.IsInVehicle())
+            {
+                Vehicle localVeh = localPlayer.CurrentVehicle;
+                if (localVeh != null && localVeh.Exists() && localVeh.GetPedOnSeat(GTA.VehicleSeat.Driver) == localPlayer)
+                {
+                    float vehSpeed = localVeh.Speed;
+                    if (vehSpeed > 3.0f && now - _lastLocalRamTime > 650)
+                    {
+                        bool touching = Function.Call<bool>(N_IS_ENTITY_TOUCHING_ENTITY, localVeh.Handle, Character.Handle);
+                        bool damagedByVeh = Function.Call<bool>(N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, Character.Handle, localVeh.Handle, true);
+
+                        if (touching || (damagedByVeh && localVeh.Position.DistanceTo(Character.Position) < 4.5f))
+                        {
+                            _lastLocalRamTime = now;
+                            _localHitIgnoreUntil = now + 600;
+
+                            Vector3 vehVel = localVeh.Velocity;
+                            float lift = Clamp(1.5f + vehSpeed * 0.22f, 1.5f, 6.5f);
+                            Vector3 impulse = vehVel * 1.15f + new Vector3(0f, 0f, lift);
+
+                            int damage = vehSpeed < 6.0f ? 8 : (int)Clamp(vehSpeed * 3.2f, 10f, 95f);
+                            int ragdollMs = (int)Clamp(1300f + vehSpeed * 75f, 1300f, 3500f);
+
+                            // Immediate local prediction so victim flies naturally instead of snapping back
+                            Character.CanRagdoll = true;
+                            Function.Call(N_SET_PED_TO_RAGDOLL, Character.Handle, ragdollMs, ragdollMs, 0, false, false, false);
+                            Character.Velocity = impulse;
+
+                            Main.SendPlayerHit(RemoteId, damage, impulse, 1, localVeh.Model.Hash, ragdollMs);
+                            Main.RegisterCombatAction();
+
+                            Character.Health = REMOTE_HEALTH_BUFFER;
+                            Function.Call(N_CLEAR_ENTITY_LAST_DAMAGE_ENTITY, Character.Handle);
+                            Function.Call(N_CLEAR_PED_LAST_WEAPON_DAMAGE, Character.Handle);
+                            Function.Call(N_CLEAR_PED_LAST_DAMAGE_BONE, Character.Handle);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // 2. Weapon / Melee Hit Detection
+            int lostHealth = REMOTE_HEALTH_BUFFER - Character.Health;
+            bool damagedByPlayer = Function.Call<bool>(N_HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, Character.Handle, localPlayer.Handle, true);
+
+            if (lostHealth > 0 || damagedByPlayer)
+            {
+                if (damagedByPlayer && now - _lastLocalDamageTime > 70 && now - _lastLocalRamTime > 300)
+                {
+                    _lastLocalDamageTime = now;
+
+                    int wepHash = (int)localPlayer.Weapons.Current.Hash;
+                    bool isMelee = wepHash == (int)WeaponHash.Unarmed ||
+                                   (!localPlayer.IsShooting && Character.Position.DistanceTo(localPlayer.Position) < 2.8f);
+
+                    int damage = lostHealth > 0 ? lostHealth : (isMelee ? 15 : 20);
+
+                    var boneOut = new OutputArgument();
+                    bool hasBone = Function.Call<bool>(N_GET_PED_LAST_DAMAGE_BONE, Character.Handle, boneOut);
+                    int boneId = hasBone ? boneOut.GetResult<int>() : 0;
+                    if (!isMelee && boneId == 31086) // SKEL_Head
+                    {
+                        damage = Math.Min(200, (int)(damage * 2.5f));
+                    }
+                    damage = Math.Min(200, Math.Max(1, damage));
+
+                    Vector3 impulse = Vector3.Zero;
+                    int ragdollMs = 0;
+
+                    if (!IsInVehicle)
+                    {
+                        Vector3 pushDir = Character.Position - localPlayer.Position;
+                        if (pushDir.Length() > 0.01f) pushDir.Normalize();
+
+                        if (isMelee)
+                        {
+                            impulse = pushDir * 3.8f + new Vector3(0f, 0f, 1.2f);
+                            ragdollMs = damage >= 25 ? 1000 : 0;
+                        }
+                        else if (damage >= 70)
+                        {
+                            impulse = pushDir * 5.0f + new Vector3(0f, 0f, 1.5f);
+                            ragdollMs = 1100;
+                        }
+
+                        if (ragdollMs > 0)
+                        {
+                            _localHitIgnoreUntil = now + 450;
+                            Character.CanRagdoll = true;
+                            Function.Call(N_SET_PED_TO_RAGDOLL, Character.Handle, ragdollMs, ragdollMs, 0, false, false, false);
+                            Character.Velocity = impulse;
+                        }
+                    }
+
+                    Main.SendPlayerHit(RemoteId, damage, impulse, (byte)(isMelee ? 2 : 0), wepHash, ragdollMs);
+                    Main.RegisterCombatAction();
+                }
+
+                // Always restore buffer health so random local hazards never kill remote players
+                Character.Health = REMOTE_HEALTH_BUFFER;
+                Function.Call(N_CLEAR_ENTITY_LAST_DAMAGE_ENTITY, Character.Handle);
+                Function.Call(N_CLEAR_PED_LAST_WEAPON_DAMAGE, Character.Handle);
+                Function.Call(N_CLEAR_PED_LAST_DAMAGE_BONE, Character.Handle);
+            }
+        }
+
+        private void SyncFireState()
+        {
+            bool currentlyOnFire = Function.Call<bool>(N_IS_ENTITY_ON_FIRE, Character.Handle);
+            if (IsOnFire && !currentlyOnFire)
+            {
+                Function.Call(N_START_ENTITY_FIRE, Character.Handle);
+            }
+            else if (!IsOnFire && currentlyOnFire)
+            {
+                Function.Call(N_STOP_ENTITY_FIRE, Character.Handle);
+            }
+        }
+
+        private void PlayAnimIfLoaded(string dict, string name, float blendIn, float blendOut, int duration, int flags)
+        {
+            if (!Function.Call<bool>(N_HAS_ANIM_DICT_LOADED, dict))
+            {
+                Function.Call(N_REQUEST_ANIM_DICT, dict);
+                return;
+            }
+            if (!Function.Call<bool>(Hash.IS_ENTITY_PLAYING_ANIM, Character.Handle, dict, name, 3))
+            {
+                Function.Call(N_TASK_PLAY_ANIM, Character.Handle, dict, name, blendIn, blendOut, duration, flags, 0f, false, false, false);
+            }
+        }
 
         public void DisplayLocally()
         {
             try
             {
+                int now = Game.GameTime;
+                float dt = Clamp((now - _lastDisplayTime) / 1000f, 0.001f, 0.1f);
+                _lastDisplayTime = now;
+
                 var isPlane = Function.Call<bool>(Hash.IS_THIS_MODEL_A_PLANE, VehicleHash);
                 float hRange = isPlane ? 1200f : 400f;
 
@@ -235,24 +491,28 @@ namespace GTACoOp
                     return;
                 }
 
-                if (Character == null || !Character.Exists() || (!Character.IsInRange(gPos, hRange) && Game.GameTime - LastUpdateReceived < 5000) || Character.Model.Hash != ModelHash || (Character.IsDead && PedHealth > 0))
+                bool remoteAlive = !IsDeadFlag && PedHealth > 0;
+                if (Character == null || !Character.Exists() ||
+                    (!Character.IsInRange(gPos, hRange) && now - LastUpdateReceived < 5000) ||
+                    Character.Model.Hash != ModelHash ||
+                    (Character.IsDead && remoteAlive))
                 {
-                    if (Character != null) Character.Delete();
+                    if (Character != null && Character.Exists()) Character.Delete();
 
                     Character = World.CreatePed(new Model(ModelHash), gPos, Rotation.Z);
                     if (Character == null) return;
 
-                    Character.BlockPermanentEvents = true;
-                    Character.IsInvincible = true;
-                    Character.CanRagdoll = false;
-                    Character.RelationshipGroup = _relGroup;
+                    EnsureRemotePedSetup();
+
                     if (_blip)
                     {
                         Character.AddBlip();
-                        if (Character.AttachedBlip == null) return;
-                        Character.AttachedBlip.Color = BlipColor.White;
-                        Character.AttachedBlip.Scale = 0.8f;
-                        SetBlipName(Character.AttachedBlip, Name);
+                        if (Character.AttachedBlip != null)
+                        {
+                            Character.AttachedBlip.Color = BlipColor.White;
+                            Character.AttachedBlip.Scale = 0.8f;
+                            SetBlipName(Character.AttachedBlip, Name ?? "<nameless>");
+                        }
                     }
 
                     if (PedProps != null)
@@ -265,11 +525,11 @@ namespace GTACoOp
                     return;
                 }
 
+                // Overhead nametag
                 if (!Character.IsOccluded && Character.IsInRange(Game.Player.Character.Position, 20f))
                 {
                     Vector3 targetPos = Character.Bones[Bone.IKHead].Position + new Vector3(0, 0, 0.5f);
-
-                    targetPos += Character.Velocity / Game.FPS;
+                    targetPos += Character.Velocity * dt;
 
                     Function.Call(Hash.SET_DRAW_ORIGIN, targetPos.X, targetPos.Y, targetPos.Z, 0);
 
@@ -285,25 +545,48 @@ namespace GTACoOp
                     Function.Call(Hash.CLEAR_DRAW_ORIGIN);
                 }
 
-                if ((!_lastVehicle && IsInVehicle && VehicleHash != 0) || (_lastVehicle && IsInVehicle && (MainVehicle == null || !Character.IsInVehicle(MainVehicle) || MainVehicle.Model.Hash != VehicleHash || VehicleSeat != Util.GetPedSeat(Character))))
+                // Remote death sync
+                if (!remoteAlive)
                 {
-                    if (MainVehicle != null && Util.IsVehicleEmpty(MainVehicle))
+                    if (_parachuteProp != null)
+                    {
+                        _parachuteProp.Delete();
+                        _parachuteProp = null;
+                    }
+
+                    Character.IsPositionFrozen = false;
+                    Character.CanRagdoll = true;
+                    Character.IsInvincible = false;
+
+                    if (!Character.IsDead)
+                    {
+                        Character.Health = 0;
+                    }
+
+                    SyncFireState();
+                    _lastVehicle = IsInVehicle;
+                    return;
+                }
+
+                // Detect local player hitting/shooting/ramming this remote player
+                CheckLocalHits();
+                SyncFireState();
+
+                // Enter/Switch vehicle logic
+                if ((!_lastVehicle && IsInVehicle && VehicleHash != 0) ||
+                    (_lastVehicle && IsInVehicle && (MainVehicle == null || !MainVehicle.Exists() || !Character.IsInVehicle(MainVehicle) || MainVehicle.Model.Hash != VehicleHash || VehicleSeat != Util.GetPedSeat(Character))))
+                {
+                    if (MainVehicle != null && MainVehicle.Exists() && Util.IsVehicleEmpty(MainVehicle))
                     {
                         MainVehicle.MarkAsNoLongerNeeded();
                         MainVehicle.Delete();
                     }
 
                     var model = new Model(VehicleHash);
-                    var veh = World.GetClosestVehicle(Character.Position, 3f, model);
+                    var veh = World.GetClosestVehicle(Character.Position, 4f, model);
                     if (veh != null)
                     {
                         MainVehicle = veh;
-                        /*if (Game.Player.Character.IsInVehicle(MainVehicle) &&
-                            VehicleSeat == Util.GetPedSeat(Game.Player.Character))
-                        {
-                            Game.Player.Character.Task.WarpOutOfVehicle(MainVehicle);
-                            UI.Notify("~r~Car jacked!");
-                        }*/
                     }
                     else
                     {
@@ -332,9 +615,9 @@ namespace GTACoOp
                     _enterVehicleStarted = DateTime.Now;
                 }
 
-                if (_lastVehicle && _justEnteredVeh && IsInVehicle && !Character.IsInVehicle(MainVehicle))
+                if (_lastVehicle && _justEnteredVeh && IsInVehicle && MainVehicle != null && !Character.IsInVehicle(MainVehicle))
                 {
-                    if (DateTime.Now.Subtract(_enterVehicleStarted).TotalSeconds > 3.5)
+                    if (DateTime.Now.Subtract(_enterVehicleStarted).TotalSeconds > 3.0)
                     {
                         Character.SetIntoVehicle(MainVehicle, (VehicleSeat)VehicleSeat);
                         _justEnteredVeh = false;
@@ -345,40 +628,17 @@ namespace GTACoOp
                     _justEnteredVeh = false;
                 }
 
-                if (_lastVehicle && !IsInVehicle && MainVehicle != null)
+                if (_lastVehicle && !IsInVehicle && MainVehicle != null && MainVehicle.Exists())
                 {
                     if (Character != null && Character.IsInVehicle())
                         Character.Task.LeaveVehicle(MainVehicle, false);
                 }
 
-                Character.Health = PedHealth;
-
-                _switch++;
-
-                if (!inRange)
-                {
-                    if (Character != null && Game.GameTime - LastUpdateReceived < 10000)
-                    {
-                        if (!IsInVehicle)
-                        {
-                            Character.PositionNoOffset = gPos;
-                        }
-                        else
-                        {
-                            var responsible = GetResponsiblePed(MainVehicle);
-                            if (responsible != null && responsible.Handle == Character.Handle)
-                            {
-                                MainVehicle.Position = VehiclePosition;
-                                MainVehicle.Quaternion = VehicleRotation;
-                            }
-                        }
-                    }
-                    return;
-                }
-
                 if (IsInVehicle)
                 {
                     _lastInParachuteFreeFall = false;
+                    _lastRagdoll = false;
+                    _localHitIgnoreUntil = 0;
 
                     var responsible = GetResponsiblePed(MainVehicle);
                     if (responsible != null && responsible.Handle == Character.Handle)
@@ -387,7 +647,6 @@ namespace GTACoOp
                         if (MainVehicle.Health <= 0)
                         {
                             MainVehicle.IsInvincible = false;
-                            //_mainVehicle.Explode();
                         }
                         else
                         {
@@ -404,7 +663,6 @@ namespace GTACoOp
                         }
 
                         var radioStations = Util.GetRadioStations();
-
                         if (radioStations?.ElementAtOrDefault(RadioStation) != null)
                         {
                             Function.Call(Hash.SET_VEH_RADIO_STATION, radioStations[RadioStation]);
@@ -438,7 +696,7 @@ namespace GTACoOp
                         if (IsInBurnout && !_lastBurnout)
                         {
                             Function.Call(Hash.SET_VEHICLE_BURNOUT, MainVehicle, true);
-                            Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, Character, MainVehicle, 23, 120000); // 30 - burnout
+                            Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, Character, MainVehicle, 23, 120000);
                         }
                         else if (!IsInBurnout && _lastBurnout)
                         {
@@ -448,19 +706,13 @@ namespace GTACoOp
 
                         _lastBurnout = IsInBurnout;
 
-                        Function.Call(Hash.SET_VEHICLE_BRAKE_LIGHTS, MainVehicle, Speed > 0.2 && _lastSpeed > Speed);
-
-                        if (MainVehicle.IsSirenActive && !Siren)
-                            MainVehicle.IsSirenActive = Siren;
-                        else if (!MainVehicle.IsSirenActive && Siren)
-                            MainVehicle.IsSirenActive = Siren;
+                        Function.Call(Hash.SET_VEHICLE_BRAKE_LIGHTS, MainVehicle, Speed > 0.2f && _lastSpeed > Speed);
 
                         MainVehicle.AreLightsOn = LightsOn;
                         MainVehicle.AreHighBeamsOn = HighBeamsOn;
                         MainVehicle.IsSirenActive = Siren;
                         MainVehicle.SteeringAngle = (Steering > 5f || Steering < -5f) ? Steering : 0f;
                         Function.Call(Hash.SET_VEHICLE_LIVERY, MainVehicle, Livery);
-
                         Function.Call(Hash.SET_VEHICLE_COLOURS, MainVehicle, VehiclePrimaryColor, VehicleSecondaryColor);
 
                         if (MainVehicle.Model.IsPlane && LandingGear != MainVehicle.LandingGearState)
@@ -485,29 +737,37 @@ namespace GTACoOp
                                 StartPedalingAnim(true);
                         }
 
-                        if ((Speed > 0.2f || IsInBurnout) && MainVehicle.IsInRange(VehiclePosition, 7.0f))
+                        // Frame-rate independent vehicle interpolation + latency prediction
+                        Vector3 predictedVehPos = GetPredictedPosition(VehiclePosition, VehicleVelocity, 4.5f);
+                        float vehDist = MainVehicle.Position.DistanceTo(predictedVehPos);
+                        float rotAlpha = SmoothFactor(14f, dt);
+
+                        if (vehDist > 12.0f)
                         {
-                            MainVehicle.Velocity = VehicleVelocity + (VehiclePosition - MainVehicle.Position);
-
-                            MainVehicle.Quaternion = Quaternion.Slerp(MainVehicle.Quaternion, VehicleRotation, 0.5f);
-
-                            _stopTime = Game.GameTime;
+                            MainVehicle.PositionNoOffset = predictedVehPos;
+                            MainVehicle.Quaternion = VehicleRotation;
+                            MainVehicle.Velocity = VehicleVelocity;
+                            _stopTime = now;
                         }
-                        else if ((Game.GameTime - _stopTime) <= 1000)
+                        else if (Speed > 0.25f || IsInBurnout)
                         {
-                            Vector3 posTarget = Util.LinearVectorLerp(MainVehicle.Position, VehiclePosition + (VehiclePosition - MainVehicle.Position), (Game.GameTime - _stopTime), 1000);
-                            MainVehicle.PositionNoOffset = posTarget;
-                            MainVehicle.Quaternion = Quaternion.Slerp(MainVehicle.Quaternion, VehicleRotation, 0.5f);
+                            Vector3 posError = predictedVehPos - MainVehicle.Position;
+                            MainVehicle.Velocity = VehicleVelocity + posError * 4.5f;
+                            MainVehicle.Quaternion = Quaternion.Slerp(MainVehicle.Quaternion, VehicleRotation, rotAlpha);
+                            _stopTime = now;
                         }
                         else
                         {
-                            MainVehicle.PositionNoOffset = VehiclePosition;
-                            MainVehicle.Quaternion = VehicleRotation;
+                            float stopAlpha = SmoothFactor(10f, dt);
+                            MainVehicle.PositionNoOffset = MainVehicle.Position + (VehiclePosition - MainVehicle.Position) * stopAlpha;
+                            MainVehicle.Quaternion = Quaternion.Slerp(MainVehicle.Quaternion, VehicleRotation, rotAlpha);
+                            MainVehicle.Velocity = VehicleVelocity;
                         }
                     }
                 }
                 else
                 {
+                    // Sync ped clothing/props
                     if (PedProps != null && Game.Player.Character.IsInRange(Position, 30f))
                         for (int i = 0; i < 12; i++)
                             if (PedProps.ContainsKey(i) && PedProps[i] != Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, Character.Handle, i))
@@ -515,149 +775,319 @@ namespace GTACoOp
                                     PedProps.ContainsKey(i + 12) ? PedProps[i + 12] : 0,
                                     PedProps.ContainsKey(i + 24) ? PedProps[i + 24] : 0);
 
+                    // Sync current weapon
                     if (Character.Weapons.Current.Hash != (WeaponHash)CurrentWeapon)
                     {
                         var wep = Character.Weapons.Give((WeaponHash)CurrentWeapon, 9999, true, true);
                         Character.Weapons.Select(wep);
                     }
 
-                    if (!_lastJumping && IsJumping)
+                    // If victim confirmed ragdoll over network, cancel local hit prediction timer
+                    if (IsRagdoll && _localHitIgnoreUntil != 0)
                     {
-                        Character.Task.Jump();
+                        _localHitIgnoreUntil = 0;
                     }
+
+                    // Local hit prediction window: let victim fly cleanly without rubberbanding back
+                    if (now < _localHitIgnoreUntil)
+                    {
+                        _lastVehicle = IsInVehicle;
+                        return;
+                    }
+
+                    Vector3 predictedPos = GetPredictedPosition(Position, Velocity, 2.5f);
+                    float rotAlpha = SmoothFactor(14f, dt);
+                    float posAlpha = SmoothFactor(12f, dt);
 
                     if (IsParachuteOpen)
                     {
-                        if (_parachuteProp == null)
+                        if (_parachuteProp == null || !_parachuteProp.Exists())
                         {
-                            _parachuteProp = World.CreateProp(new Model(1740193300), Character.Position,
-                                Character.Rotation, false, false);
+                            _parachuteProp = World.CreateProp(new Model(1740193300), Character.Position, Character.Rotation, false, false);
                             _parachuteProp.IsPositionFrozen = true;
                             Function.Call(Hash.SET_ENTITY_COLLISION, _parachuteProp.Handle, false, 0);
                         }
+
+                        Character.CanRagdoll = false;
                         Character.IsPositionFrozen = true;
-                        Character.Position = Position - new Vector3(0, 0, 1);
-                        Character.Quaternion = Rotation;
+
+                        Vector3 targetChutePos = predictedPos - new Vector3(0, 0, 1f);
+                        if (Character.Position.DistanceTo(targetChutePos) > 6.0f)
+                            Character.PositionNoOffset = targetChutePos;
+                        else
+                            Character.PositionNoOffset = Character.Position + (targetChutePos - Character.Position) * posAlpha;
+
+                        Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
                         _parachuteProp.Position = Character.Position + new Vector3(0, 0, 3.7f);
                         _parachuteProp.Quaternion = Character.Quaternion;
 
-                        Character.Task.PlayAnimation("skydive@parachute@first_person", "chute_idle_right", 8f, -8f, 5000,
-                            AnimationFlags.None, 0f);
+                        PlayAnimIfLoaded("skydive@parachute@first_person", "chute_idle_right", 8f, -8f, -1, 1);
                     }
                     else
                     {
-                        var dest = Position;
                         Character.IsPositionFrozen = false;
 
                         if (_parachuteProp != null)
                         {
-                            _parachuteProp.Delete();
+                            if (_parachuteProp.Exists()) _parachuteProp.Delete();
                             _parachuteProp = null;
                         }
 
-                        const int threshold = 50;
-                        if (IsAiming && !IsShooting && !Character.IsInRange(Position, 0.5f) && _switch % threshold == 0)
+                        if (IsRagdoll)
                         {
-                            Function.Call(Hash.TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD, Character.Handle, dest.X, dest.Y,
-                                dest.Z, AimCoords.X, AimCoords.Y, AimCoords.Z, 2f, 0, 0x3F000000, 0x40800000, 1, 512, 0,
-                                (uint)FiringPattern.FullAuto);
-                        }
-                        else if (IsAiming && !IsShooting && Character.IsInRange(Position, 0.5f))
-                        {
-                            Character.Task.AimAt(AimCoords, 100);
-                        }
+                            Character.CanRagdoll = true;
 
-                        if (!Character.IsInRange(Position, 0.5f) &&
-                            ((IsShooting && !_lastShooting) ||
-                             (IsShooting && _lastShooting && _switch % (threshold * 2) == 0)))
-                        {
-                            Function.Call(Hash.TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD, Character.Handle, dest.X, dest.Y,
-                                dest.Z, AimCoords.X, AimCoords.Y, AimCoords.Z, 2f, 1, 0x3F000000, 0x40800000, 1, 0, 0,
-                                (uint)FiringPattern.FullAuto);
-                        }
-                        else if ((IsShooting && !_lastShooting) ||
-                                 (IsShooting && _lastShooting && _switch % (threshold / 2) == 0))
-                        {
-                            Function.Call(Hash.TASK_SHOOT_AT_COORD, Character.Handle, AimCoords.X, AimCoords.Y,
-                                AimCoords.Z, 1500, (uint)FiringPattern.FullAuto);
-                        }
+                            bool inRagdoll = Function.Call<bool>(N_IS_PED_RAGDOLL, Character.Handle) ||
+                                             Function.Call<bool>(N_IS_PED_RUNNING_RAGDOLL_TASK, Character.Handle);
+                            if (!inRagdoll)
+                            {
+                                Function.Call(N_SET_PED_TO_RAGDOLL, Character.Handle, 2500, 2500, 0, false, false, false);
+                            }
 
-                        if (IsInParachuteFreeFall)
+                            float ragDist = Character.Position.DistanceTo(predictedPos);
+                            if (ragDist > 4.5f)
+                            {
+                                Character.PositionNoOffset = predictedPos;
+                                Character.Velocity = Velocity;
+                            }
+                            else
+                            {
+                                Character.Velocity = Velocity + (predictedPos - Character.Position) * 6.0f;
+                            }
+                        }
+                        else if (IsInParachuteFreeFall)
                         {
+                            Character.CanRagdoll = false;
                             if (!Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, Character.Handle))
                             {
                                 Function.Call(Hash.TASK_SKY_DIVE, Character.Handle, true);
                             }
 
-                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.35f);
+                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
 
-                            float freeFallDist = Character.Position.DistanceTo(dest);
-                            if (freeFallDist > 5.0f)
+                            float freeFallDist = Character.Position.DistanceTo(predictedPos);
+                            if (freeFallDist > 6.0f)
+                                Character.PositionNoOffset = predictedPos;
+                            else
+                                Character.PositionNoOffset = Character.Position + (predictedPos - Character.Position) * posAlpha;
+                        }
+                        else if (IsOnLadder || IsClimbing || IsVaulting)
+                        {
+                            Character.CanRagdoll = false;
+
+                            if (IsOnLadder)
                             {
-                                Character.PositionNoOffset = dest;
+                                if (!Function.Call<bool>(N_GET_IS_TASK_ACTIVE, Character.Handle, 1))
+                                {
+                                    Function.Call(N_TASK_CLIMB_LADDER, Character.Handle, 1);
+                                }
                             }
-                            else if (freeFallDist > 0.1f)
+                            else if (!_lastClimbing)
                             {
-                                Character.PositionNoOffset = Character.Position + (dest - Character.Position) * 0.35f;
+                                Function.Call(N_TASK_CLIMB, Character.Handle, true);
+                            }
+
+                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
+                            float climbDist = Character.Position.DistanceTo(predictedPos);
+                            if (climbDist > 3.5f)
+                                Character.PositionNoOffset = predictedPos;
+                            else
+                                Character.PositionNoOffset = Character.Position + (predictedPos - Character.Position) * posAlpha;
+                        }
+                        else if (IsSwimming || IsSwimmingUnderWater || IsDiving)
+                        {
+                            Character.CanRagdoll = false;
+                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
+
+                            float swimDist = Character.Position.DistanceTo(predictedPos);
+                            if (swimDist > 6.0f)
+                            {
+                                Character.PositionNoOffset = predictedPos;
+                                Character.Velocity = Velocity;
+                            }
+                            else
+                            {
+                                Character.Velocity = Velocity + (predictedPos - Character.Position) * 4.0f;
+                                if (!IsSwimmingUnderWater && swimDist > 0.6f && now - _lastMoveTaskTime > 200)
+                                {
+                                    _lastMoveTaskTime = now;
+                                    Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character.Handle, predictedPos.X, predictedPos.Y, predictedPos.Z, 2.0f, -1, Character.Heading, 0.0f);
+                                }
                             }
                         }
                         else if (IsFalling)
                         {
+                            Character.CanRagdoll = false;
                             if (_lastInParachuteFreeFall)
                             {
                                 Character.Task.ClearAllImmediately();
                             }
 
-                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.35f);
+                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
 
-                            float fallDist = Character.Position.DistanceTo(dest);
+                            float fallDist = Character.Position.DistanceTo(predictedPos);
                             if (fallDist > 5.0f)
                             {
-                                Character.PositionNoOffset = dest;
+                                Character.PositionNoOffset = predictedPos;
+                                Character.Velocity = Velocity;
                             }
                             else
                             {
-                                Character.Velocity = (dest - Character.Position) * 8.0f;
+                                Character.Velocity = Velocity + (predictedPos - Character.Position) * 6.0f;
                             }
+                        }
+                        else if (IsGettingUp)
+                        {
+                            Character.CanRagdoll = false;
+                            Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
+                            if (Character.Position.DistanceTo(Position) > 3.0f)
+                                Character.PositionNoOffset = Position;
                         }
                         else
                         {
-                            if (_lastInParachuteFreeFall && Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, Character.Handle))
+                            // Clean recovery out of ragdoll or skydive
+                            if (_lastRagdoll || (_lastInParachuteFreeFall && Function.Call<bool>(Hash.IS_PED_IN_PARACHUTE_FREE_FALL, Character.Handle)))
                             {
                                 Character.Task.ClearAllImmediately();
                             }
+                            Character.CanRagdoll = false;
 
-                            if (!IsAiming && !IsShooting && !IsJumping)
+                            // Stealth / crouch sync
+                            if (IsStealth != _lastStealth)
                             {
-                                float distance = Character.Position.DistanceTo(Position);
-                                if (distance > 7.0f)
-                                {
-                                    Character.PositionNoOffset = dest;
-                                    Character.Quaternion = Rotation;
-                                }
-                                else if (distance > 0.15f)
-                                {
-                                    Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.35f);
+                                Function.Call(N_SET_PED_STEALTH_MOVEMENT, Character.Handle, IsStealth, "DEFAULT_ACTION");
+                            }
 
-                                    if (distance <= 1.25f) // Walking
+                            // Jump trigger
+                            if (!_lastJumping && IsJumping)
+                            {
+                                Character.Task.Jump();
+                            }
+
+                            // Reload trigger
+                            if (!_lastReloading && IsReloading)
+                            {
+                                Function.Call(N_TASK_RELOAD_WEAPON, Character.Handle, true);
+                            }
+
+                            // Cover sync
+                            if (IsInCover)
+                            {
+                                if (!_lastInCover || Character.Position.DistanceTo(Position) > 1.2f)
+                                {
+                                    Function.Call(N_TASK_PUT_PED_DIRECTLY_INTO_COVER, Character.Handle, Position.X, Position.Y, Position.Z, -1, false, 0f, true, false, 0, false);
+                                }
+
+                                if (IsShooting && now - _lastCombatTaskTime > 150)
+                                {
+                                    _lastCombatTaskTime = now;
+                                    Function.Call(Hash.TASK_SHOOT_AT_COORD, Character.Handle, AimCoords.X, AimCoords.Y, AimCoords.Z, 400, (uint)FiringPattern.FullAuto);
+                                }
+                                else if (IsAiming && !IsShooting && now - _lastCombatTaskTime > 150)
+                                {
+                                    _lastCombatTaskTime = now;
+                                    Character.Task.AimAt(AimCoords, 300);
+                                }
+                            }
+                            else if (IsInMeleeCombat)
+                            {
+                                Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
+                                float meleeDist = Character.Position.DistanceTo(predictedPos);
+                                if (meleeDist > 3.5f)
+                                    Character.PositionNoOffset = predictedPos;
+                                else if (meleeDist > 0.25f)
+                                    Character.PositionNoOffset = Character.Position + (predictedPos - Character.Position) * posAlpha;
+
+                                if (now - _lastMeleeAnimTime > 450)
+                                {
+                                    _lastMeleeAnimTime = now;
+                                    PlayAnimIfLoaded("melee@unarmed@streamed_core", "heavy_punch_a", 8f, -4f, 650, 48);
+                                }
+                            }
+                            else if (IsAiming || IsShooting)
+                            {
+                                float aimDist = Character.Position.DistanceTo(predictedPos);
+                                bool stateChanged = (IsShooting != _lastShooting) || (IsAiming != _lastAiming);
+
+                                if (aimDist > 6.0f)
+                                {
+                                    Character.PositionNoOffset = predictedPos;
+                                }
+
+                                if (stateChanged || now - _lastCombatTaskTime > 160)
+                                {
+                                    _lastCombatTaskTime = now;
+
+                                    if (aimDist > 0.45f)
                                     {
-                                        Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character.Handle, Position.X, Position.Y, Position.Z, 1.0f, -1, Character.Heading, 0.0f);
-                                        Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character.Handle, 1.0f);
+                                        Function.Call(Hash.TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD, Character.Handle,
+                                            predictedPos.X, predictedPos.Y, predictedPos.Z,
+                                            AimCoords.X, AimCoords.Y, AimCoords.Z,
+                                            2.0f, IsShooting ? 1 : 0, 0x3F000000, 0x40800000, 1, IsShooting ? 0 : 512, 0,
+                                            (uint)FiringPattern.FullAuto);
                                     }
-                                    else if (distance > 1.75f) // Sprinting
+                                    else if (IsShooting)
                                     {
-                                        Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character.Handle, Position.X, Position.Y, Position.Z, 3.0f, -1, Character.Heading, 2.0f);
-                                        Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character.Handle, 3.0f);
+                                        Function.Call(Hash.TASK_SHOOT_AT_COORD, Character.Handle, AimCoords.X, AimCoords.Y, AimCoords.Z, 400, (uint)FiringPattern.FullAuto);
                                     }
-                                    else // Running
+                                    else
                                     {
-                                        Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character.Handle, Position.X, Position.Y, Position.Z, 4.0f, -1, Character.Heading, 1.0f);
-                                        Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character.Handle, 2.0f);
+                                        Character.Task.AimAt(AimCoords, 300);
                                     }
+                                }
+                            }
+                            else if (!IsJumping && !IsReloading)
+                            {
+                                // Accurate locomotion using sender's real MoveBlendRatio + velocity prediction
+                                float distance = Character.Position.DistanceTo(predictedPos);
+                                bool senderMoving = MoveBlendRatio >= 0.4f || Velocity.Length() > 0.35f || IsWalking || IsRunning || IsSprinting;
+
+                                if (distance > 6.5f)
+                                {
+                                    Character.PositionNoOffset = predictedPos;
+                                    Character.Quaternion = Rotation;
+                                    _wasMoving = false;
+                                }
+                                else if (senderMoving || distance > 0.35f)
+                                {
+                                    float blend = MoveBlendRatio;
+                                    if (blend < 0.5f)
+                                    {
+                                        if (IsSprinting || distance > 2.4f) blend = 3.0f;
+                                        else if (IsRunning || distance > 1.2f) blend = 2.0f;
+                                        else blend = 1.0f;
+                                    }
+
+                                    if (now - _lastMoveTaskTime > 100 || !_wasMoving)
+                                    {
+                                        _lastMoveTaskTime = now;
+                                        Vector3 moveTarget = predictedPos + Velocity * 0.25f;
+                                        Function.Call(Hash.TASK_GO_STRAIGHT_TO_COORD, Character.Handle, moveTarget.X, moveTarget.Y, moveTarget.Z, blend, -1, Character.Heading, 0.0f);
+                                    }
+
+                                    Function.Call(Hash.SET_PED_DESIRED_MOVE_BLEND_RATIO, Character.Handle, blend);
+                                    Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
+
+                                    // Gentle drift correction so ped stays synced without breaking foot animations
+                                    if (distance > 0.65f)
+                                    {
+                                        float driftAlpha = SmoothFactor(5f, dt);
+                                        Character.PositionNoOffset = Character.Position + (predictedPos - Character.Position) * driftAlpha;
+                                    }
+
+                                    _wasMoving = true;
                                 }
                                 else
                                 {
-                                    Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, 0.25f);
+                                    if (_wasMoving)
+                                    {
+                                        Character.Task.ClearAll();
+                                        _wasMoving = false;
+                                    }
+
+                                    float idlePosAlpha = SmoothFactor(8f, dt);
+                                    Character.PositionNoOffset = Character.Position + (Position - Character.Position) * idlePosAlpha;
+                                    Character.Quaternion = Quaternion.Slerp(Character.Quaternion, Rotation, rotAlpha);
                                 }
                             }
                         }
@@ -667,6 +1097,11 @@ namespace GTACoOp
                     _lastShooting = IsShooting;
                     _lastAiming = IsAiming;
                     _lastInParachuteFreeFall = IsInParachuteFreeFall;
+                    _lastRagdoll = IsRagdoll;
+                    _lastStealth = IsStealth;
+                    _lastReloading = IsReloading;
+                    _lastClimbing = IsClimbing || IsVaulting;
+                    _lastInCover = IsInCover;
                 }
                 _lastVehicle = IsInVehicle;
             }
@@ -739,8 +1174,11 @@ namespace GTACoOp
             try
             {
                 _lastInParachuteFreeFall = false;
+                _lastRagdoll = false;
+                _wasMoving = false;
+                _localHitIgnoreUntil = 0;
 
-                if (Character != null)
+                if (Character != null && Character.Exists())
                 {
                     Character.Model.MarkAsNoLongerNeeded();
                     Character.Delete();
@@ -750,14 +1188,14 @@ namespace GTACoOp
                     _mainBlip.Delete();
                     _mainBlip = null;
                 }
-                if (MainVehicle != null && Util.IsVehicleEmpty(MainVehicle))
+                if (MainVehicle != null && MainVehicle.Exists() && Util.IsVehicleEmpty(MainVehicle))
                 {
                     MainVehicle.Model.MarkAsNoLongerNeeded();
                     MainVehicle.Delete();
                 }
                 if (_parachuteProp != null)
                 {
-                    _parachuteProp.Delete();
+                    if (_parachuteProp.Exists()) _parachuteProp.Delete();
                     _parachuteProp = null;
                 }
             }
