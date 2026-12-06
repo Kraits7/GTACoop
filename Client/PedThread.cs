@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using GTA;
+using GTA.Native;
 
 namespace GTACoOp
 {
@@ -92,7 +93,36 @@ namespace GTACoOp
                 _wasZoneTrafficHost = IsZoneTrafficHost;
 
                 int now = Game.GameTime;
-                if (IsZoneTrafficHost && now - _lastNpcSendTime >= 50)
+                if (!IsZoneTrafficHost)
+                {
+                    // Clean up pre-existing local ambient traffic/peds outside 35m so roads don't double up
+                    var keepVehicles = new HashSet<int>();
+                    if (localPed.IsInVehicle() && localPed.CurrentVehicle != null && localPed.CurrentVehicle.Exists())
+                        keepVehicles.Add(localPed.CurrentVehicle.Handle);
+                    foreach (var opp in localOpps.Values)
+                        if (opp.MainVehicle != null && opp.MainVehicle.Exists()) keepVehicles.Add(opp.MainVehicle.Handle);
+                    foreach (var npc in localNpcs.Values)
+                        if (npc.MainVehicle != null && npc.MainVehicle.Exists()) keepVehicles.Add(npc.MainVehicle.Handle);
+
+                    int cleaned = 0;
+                    foreach (Vehicle v in World.GetAllVehicles())
+                    {
+                        if (v == null || !v.Exists() || keepVehicles.Contains(v.Handle)) continue;
+                        if (v.Position.DistanceTo(localPos) > 35f)
+                        {
+                            var driver = v.GetPedOnSeat(VehicleSeat.Driver);
+                            if (driver != null && driver.Exists() && driver.Handle != localPed.Handle)
+                            {
+                                driver.Task.ClearAllImmediately();
+                                driver.Delete();
+                            }
+                            v.MarkAsNoLongerNeeded();
+                            v.Delete();
+                            if (++cleaned >= 3) break;
+                        }
+                    }
+                }
+                else if (now - _lastNpcSendTime >= 33)
                 {
                     _lastNpcSendTime = now;
 
@@ -102,10 +132,11 @@ namespace GTACoOp
                     foreach (var npc in localNpcs.Values)
                         if (npc.Character != null && npc.Character.Exists()) excluded.Add(npc.Character.Handle);
 
-                    int maxNpcs = Main.PlayerSettings.MaxStreamedNpcs <= 0 ? 20 : Main.PlayerSettings.MaxStreamedNpcs;
+                    int maxNpcs = Main.PlayerSettings.MaxStreamedNpcs <= 10 ? 25 : Main.PlayerSettings.MaxStreamedNpcs;
                     foreach (Ped ped in World.GetAllPeds()
-                        .Where(p => p != null && p.Exists() && !excluded.Contains(p.Handle))
-                        .OrderBy(p => (p.Position - localPos).LengthSquared())
+                        .Where(p => p != null && p.Exists() && !excluded.Contains(p.Handle) && Function.Call<bool>(Hash.IS_PED_HUMAN, p.Handle))
+                        .OrderBy(p => (p.IsInVehicle() && Util.GetPedSeat(p) == -1) ? 0 : (p.IsInVehicle() ? 1 : 2))
+                        .ThenBy(p => (p.Position - localPos).LengthSquared())
                         .Take(maxNpcs))
                     {
                         Main.SendPedData(ped);

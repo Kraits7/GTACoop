@@ -626,7 +626,7 @@ namespace GTAServer
             {
                 case NetConnectionStatus.Connected:
                     logger.LogInformation(LogEvent.StatusChange, $"Connected: {client.DisplayName}@{msg.SenderEndPoint.Address}");
-                    SendNotificationToAll($"Player connected: {client.DisplayName}");
+                    SendNotificationToAll($"~g~• ~b~{client.DisplayName} ~w~вошёл в сессию.");
 
                     if (!string.IsNullOrEmpty(Motd)) 
                     { 
@@ -651,7 +651,7 @@ namespace GTAServer
                             else
                             {
                                 SendNotificationToAll(
-                                    $"Player disconnected: {client.DisplayName}");
+                                    $"~r~• ~b~{client.DisplayName} ~w~покинул сессию.");
                             }
                         }
                         var dcMsg = new PlayerDisconnect()
@@ -938,6 +938,46 @@ namespace GTAServer
                     {
                         GameEvents.PlayerSpawned(client);
                         logger.LogInformation("Player spawned: " + client.DisplayName);
+
+                        string victimName = client.DisplayName ?? "Player";
+                        client.KillStreak = 0;
+
+                        Client killer = null;
+                        if (client.LastAttackerId != 0 && (DateTime.UtcNow - client.LastHitTimeUtc).TotalSeconds <= 12)
+                        {
+                            lock (Clients)
+                            {
+                                killer = Clients.FirstOrDefault(c => c?.NetConnection != null &&
+                                    c.NetConnection.RemoteUniqueIdentifier == client.LastAttackerId);
+                            }
+                        }
+
+                        string feedMsg;
+                        if (killer != null && killer != client)
+                        {
+                            killer.KillStreak++;
+                            string killerName = killer.DisplayName ?? "Player";
+                            if (client.LastHitType == 1)
+                                feedMsg = $"~r~{killerName} ~w~сбил ~b~{victimName}~w~.";
+                            else if (client.LastHitType == 2)
+                                feedMsg = $"~r~{killerName} ~w~забил до смерти ~b~{victimName}~w~.";
+                            else
+                                feedMsg = $"~r~{killerName} ~w~ликвидировал ~b~{victimName}~w~.";
+
+                            SendNotificationToAll(feedMsg);
+                            if (killer.KillStreak >= 3)
+                            {
+                                SendNotificationToAll($"~y~{killerName} ~w~на серии: ~r~{killer.KillStreak} убийств~w~!");
+                            }
+                        }
+                        else
+                        {
+                            feedMsg = $"~b~{victimName} ~w~погиб.";
+                            SendNotificationToAll(feedMsg);
+                        }
+
+                        client.LastAttackerId = 0;
+                        SendPluginMessageToAll("builtin:killfeed", BitConverter.GetBytes(client.NetConnection.RemoteUniqueIdentifier));
                     }
                     break;
                 case PacketType.PluginMessage:
@@ -1003,6 +1043,11 @@ namespace GTAServer
 
                             if (target != null && target != client)
                             {
+                                target.LastAttackerId = hitData.AttackerId;
+                                target.LastHitType = hitData.HitType;
+                                target.LastHitWeaponHash = hitData.WeaponHash;
+                                target.LastHitTimeUtc = DateTime.UtcNow;
+
                                 var outBin = Util.SerializeBinary(hitData);
                                 var outMsg = Server.CreateMessage();
                                 outMsg.Write((int)PacketType.PlayerHit);

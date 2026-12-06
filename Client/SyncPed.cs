@@ -257,6 +257,10 @@ namespace GTACoOp
         private int _enteringVehicleUntil;
         private string _lastSyncedAnimDict;
         private string _lastSyncedAnimName;
+        private int _appliedPrimaryColor = int.MinValue;
+        private int _appliedSecondaryColor = int.MinValue;
+        private int _appliedLivery = int.MinValue;
+        private bool _wasRemoteDead;
         private float _speed;
 
         public SyncPed(int hash, Vector3 pos, Quaternion rot, bool blip = true)
@@ -511,6 +515,8 @@ namespace GTACoOp
 
         private void PlayAnimIfLoaded(string dict, string name, float blendIn, float blendOut, int duration, int flags)
         {
+            if (string.IsNullOrEmpty(dict) || string.IsNullOrEmpty(name)) return;
+            if (!Function.Call<bool>(Hash.DOES_ANIM_DICT_EXIST, dict)) return;
             if (!Function.Call<bool>(N_HAS_ANIM_DICT_LOADED, dict))
             {
                 Function.Call(N_REQUEST_ANIM_DICT, dict);
@@ -573,7 +579,11 @@ namespace GTACoOp
                     Character.Model.Hash != ModelHash ||
                     (Character.IsDead && remoteAlive))
                 {
-                    if (Character != null && Character.Exists()) Character.Delete();
+                    if (Character != null && Character.Exists())
+                    {
+                        Character.Task.ClearAllImmediately();
+                        Character.Delete();
+                    }
 
                     Model pedModel;
                     if (!EnsureModelLoaded(ModelHash, out pedModel)) return;
@@ -597,7 +607,10 @@ namespace GTACoOp
 
                     ApplyPedProps();
 
-                    return;
+                    if (!IsInVehicle)
+                    {
+                        return;
+                    }
                 }
 
                 // Overhead nametag (safe draw origin + cached ScaledText)
@@ -635,9 +648,18 @@ namespace GTACoOp
                 // Remote death sync
                 if (!remoteAlive)
                 {
+                    if (!_wasRemoteDead)
+                    {
+                        _wasRemoteDead = true;
+                        if (!IsNpc && !string.IsNullOrEmpty(Name) && !Main.WasKillfeedRecentlyShown(RemoteId))
+                        {
+                            Notification.Show("~b~" + Name + " ~w~погиб.");
+                        }
+                    }
+
                     if (_parachuteProp != null)
                     {
-                        _parachuteProp.Delete();
+                        if (_parachuteProp.Exists()) _parachuteProp.Delete();
                         _parachuteProp = null;
                     }
 
@@ -654,6 +676,7 @@ namespace GTACoOp
                     _lastVehicle = IsInVehicle;
                     return;
                 }
+                _wasRemoteDead = false;
 
                 // Detect local player hitting/shooting/ramming this remote player
                 CheckLocalHits();
@@ -663,7 +686,8 @@ namespace GTACoOp
                 if ((!_lastVehicle && IsInVehicle && VehicleHash != 0) ||
                     (_lastVehicle && IsInVehicle && (MainVehicle == null || !MainVehicle.Exists() || (!Character.IsInVehicle(MainVehicle) && !Function.Call<bool>(N_GET_IS_TASK_ACTIVE, Character.Handle, 160)) || MainVehicle.Model.Hash != VehicleHash || (Character.IsInVehicle(MainVehicle) && VehicleSeat != Util.GetPedSeat(Character)))))
                 {
-                    if (MainVehicle != null && MainVehicle.Exists() && Util.IsVehicleEmpty(MainVehicle))
+                    if (MainVehicle != null && MainVehicle.Exists() && Util.IsVehicleEmpty(MainVehicle) &&
+                        !(localPlayer.IsInVehicle() && localPlayer.CurrentVehicle?.Handle == MainVehicle.Handle))
                     {
                         MainVehicle.MarkAsNoLongerNeeded();
                         MainVehicle.Delete();
@@ -688,7 +712,11 @@ namespace GTACoOp
                         Model vehModel;
                         if (EnsureModelLoaded(VehicleHash, out vehModel))
                         {
-                            var veh = World.GetClosestVehicle(gPos, 6f, vehModel);
+                            Vehicle veh = null;
+                            if (!IsNpc)
+                            {
+                                veh = World.GetClosestVehicle(gPos, 6f, vehModel);
+                            }
                             if (veh != null && veh.Exists())
                             {
                                 MainVehicle = veh;
@@ -709,14 +737,19 @@ namespace GTACoOp
                     if (MainVehicle != null && MainVehicle.Exists())
                     {
                         _appliedVehicleMods.Clear();
+                        _appliedPrimaryColor = VehiclePrimaryColor;
+                        _appliedSecondaryColor = VehicleSecondaryColor;
+                        _appliedLivery = Livery;
                         Function.Call(Hash.SET_VEHICLE_COLOURS, MainVehicle, VehiclePrimaryColor, VehicleSecondaryColor);
                         MainVehicle.Mods.Livery = Livery;
                         MainVehicle.Quaternion = VehicleRotation;
+                        MainVehicle.Velocity = VehicleVelocity;
+                        MainVehicle.IsEngineRunning = IsEngineRunning;
                         MainVehicle.IsInvincible = !IsNpc;
 
-                        if (Character.IsInRange(MainVehicle.Position, 6f) && !Character.IsInVehicle(MainVehicle))
+                        if (!IsNpc && Character.IsInRange(MainVehicle.Position, 6f) && !Character.IsInVehicle(MainVehicle))
                         {
-                            Character.Task.EnterVehicle(MainVehicle, (VehicleSeat)VehicleSeat, 4000, 1.5f, 0);
+                            Character.Task.EnterVehicle(MainVehicle, (VehicleSeat)VehicleSeat, 4000, 1.5f, EnterVehicleFlags.None);
                             _justEnteredVeh = true;
                             _enterVehicleStarted = DateTime.Now;
                         }
@@ -732,7 +765,7 @@ namespace GTACoOp
 
                 if (_lastVehicle && _justEnteredVeh && IsInVehicle && MainVehicle != null && MainVehicle.Exists() && !Character.IsInVehicle(MainVehicle))
                 {
-                    if (DateTime.Now.Subtract(_enterVehicleStarted).TotalSeconds > 3.5)
+                    if (IsNpc || DateTime.Now.Subtract(_enterVehicleStarted).TotalSeconds > 3.5)
                     {
                         Character.SetIntoVehicle(MainVehicle, (VehicleSeat)VehicleSeat);
                         _justEnteredVeh = false;
@@ -747,8 +780,25 @@ namespace GTACoOp
                 {
                     if (Character != null && Character.Exists() && Character.IsInVehicle())
                     {
-                        Character.Task.LeaveVehicle(MainVehicle, false);
-                        _exitingVehicleUntil = now + 2200;
+                        bool normalDoorExit = IsExitingVehicle || (!IsRagdoll && !IsFalling && Velocity.Length() < 4.0f && Position.DistanceTo(MainVehicle.Position) < 3.0f);
+                        if (normalDoorExit)
+                        {
+                            Character.Task.LeaveVehicle(MainVehicle, false);
+                            _exitingVehicleUntil = now + 2200;
+                        }
+                        else
+                        {
+                            // Passenger/driver ejected through windshield or knocked out in crash
+                            _exitingVehicleUntil = 0;
+                            Character.Task.ClearAllImmediately();
+                            Character.PositionNoOffset = Position;
+                            if (IsRagdoll)
+                            {
+                                Character.CanRagdoll = true;
+                                Function.Call(N_SET_PED_TO_RAGDOLL, Character.Handle, 2200, 2200, 0, false, false, false);
+                            }
+                            Character.Velocity = Velocity;
+                        }
                     }
                 }
 
@@ -763,6 +813,12 @@ namespace GTACoOp
                     {
                         _lastVehicle = IsInVehicle;
                         return;
+                    }
+
+                    // Ensure NPCs stay seated in their vehicle if GTA AI tried to pull them out
+                    if (IsNpc && !Character.IsInVehicle(MainVehicle))
+                    {
+                        Character.SetIntoVehicle(MainVehicle, (VehicleSeat)VehicleSeat);
                     }
 
                     // Drive-by aiming / shooting sync inside vehicle
@@ -781,10 +837,15 @@ namespace GTACoOp
                     }
 
                     var responsible = GetResponsiblePed(MainVehicle);
-                    if (responsible != null && responsible.Handle == Character.Handle)
+                    if ((responsible != null && responsible.Handle == Character.Handle) ||
+                        (IsNpc && (VehicleSeat == (int)GTA.VehicleSeat.Driver || responsible == null)))
                     {
-                        MainVehicle.Health = VehicleHealth;
-                        if (MainVehicle.Health <= 0)
+                        int safeVehHealth = Math.Max(0, VehicleHealth);
+                        if (MainVehicle.IsAlive)
+                        {
+                            MainVehicle.Health = safeVehHealth;
+                        }
+                        if (safeVehHealth <= 0)
                         {
                             MainVehicle.IsInvincible = false;
                         }
@@ -802,7 +863,7 @@ namespace GTACoOp
                             MainVehicle.Mods.LicensePlate = Plate;
                         }
 
-                        if (RadioStation >= 0)
+                        if (RadioStation >= 0 && !IsNpc)
                         {
                             var radioStations = Util.GetRadioStations();
                             if (radioStations != null && RadioStation < radioStations.Length && radioStations[RadioStation] != null)
@@ -811,7 +872,7 @@ namespace GTACoOp
                             }
                         }
 
-                        if (VehicleMods != null && Game.Player.Character.IsInRange(VehiclePosition, 30f))
+                        if (VehicleMods != null && !IsNpc && localPlayer.IsInRange(VehiclePosition, 30f))
                         {
                             bool modKitSet = false;
                             foreach (KeyValuePair<int, int> mod in VehicleMods)
@@ -820,15 +881,19 @@ namespace GTACoOp
                                 if (_appliedVehicleMods.TryGetValue(mod.Key, out applied) && applied == mod.Value)
                                     continue;
                                 _appliedVehicleMods[mod.Key] = mod.Value;
-                                if (MainVehicle.Mods[(VehicleModType)mod.Key].Index != mod.Value)
+                                try
                                 {
-                                    if (!modKitSet)
+                                    if (mod.Value >= -1 && MainVehicle.Mods[(VehicleModType)mod.Key].Index != mod.Value)
                                     {
-                                        Function.Call(Hash.SET_VEHICLE_MOD_KIT, MainVehicle.Handle, 0);
-                                        modKitSet = true;
+                                        if (!modKitSet)
+                                        {
+                                            Function.Call(Hash.SET_VEHICLE_MOD_KIT, MainVehicle.Handle, 0);
+                                            modKitSet = true;
+                                        }
+                                        MainVehicle.Mods[(VehicleModType)mod.Key].Index = mod.Value;
                                     }
-                                    MainVehicle.Mods[(VehicleModType)mod.Key].Index = mod.Value;
                                 }
+                                catch { }
                             }
                         }
 
@@ -863,8 +928,17 @@ namespace GTACoOp
                         MainVehicle.AreHighBeamsOn = HighBeamsOn;
                         MainVehicle.IsSirenActive = Siren;
                         MainVehicle.SteeringAngle = (Steering > 5f || Steering < -5f) ? Steering : 0f;
-                        Function.Call(Hash.SET_VEHICLE_LIVERY, MainVehicle, Livery);
-                        Function.Call(Hash.SET_VEHICLE_COLOURS, MainVehicle, VehiclePrimaryColor, VehicleSecondaryColor);
+                        if (_appliedLivery != Livery)
+                        {
+                            _appliedLivery = Livery;
+                            Function.Call(Hash.SET_VEHICLE_LIVERY, MainVehicle, Livery);
+                        }
+                        if (_appliedPrimaryColor != VehiclePrimaryColor || _appliedSecondaryColor != VehicleSecondaryColor)
+                        {
+                            _appliedPrimaryColor = VehiclePrimaryColor;
+                            _appliedSecondaryColor = VehicleSecondaryColor;
+                            Function.Call(Hash.SET_VEHICLE_COLOURS, MainVehicle, VehiclePrimaryColor, VehicleSecondaryColor);
+                        }
 
                         if (MainVehicle.Model.IsPlane && LandingGear != MainVehicle.LandingGearState)
                         {
@@ -950,7 +1024,9 @@ namespace GTACoOp
                     }
 
                     // Vehicle Exit Animation window: let door-open & step-out finish without snapping
-                    bool activeExitTask = Function.Call<bool>(N_GET_IS_TASK_ACTIVE, Character.Handle, 2);
+                    // Cancel immediately if ragdoll/falling (e.g. windshield ejection)
+                    if (IsRagdoll || IsFalling) _exitingVehicleUntil = 0;
+                    bool activeExitTask = !IsRagdoll && !IsFalling && Function.Call<bool>(N_GET_IS_TASK_ACTIVE, Character.Handle, 2);
                     if (IsExitingVehicle || activeExitTask || (now < _exitingVehicleUntil && Character.IsInVehicle()))
                     {
                         _wasMoving = false;
@@ -1381,15 +1457,18 @@ namespace GTACoOp
 
                 if (Character != null && Character.Exists())
                 {
+                    Character.Task.ClearAllImmediately();
                     Character.Model.MarkAsNoLongerNeeded();
                     Character.Delete();
                 }
                 if (_mainBlip != null)
                 {
-                    _mainBlip.Delete();
+                    if (_mainBlip.Exists()) _mainBlip.Delete();
                     _mainBlip = null;
                 }
-                if (MainVehicle != null && MainVehicle.Exists() && Util.IsVehicleEmpty(MainVehicle))
+                var localChar = Game.Player?.Character;
+                bool localInThisVeh = localChar != null && localChar.Exists() && MainVehicle != null && MainVehicle.Exists() && localChar.IsInVehicle(MainVehicle);
+                if (MainVehicle != null && MainVehicle.Exists() && !localInThisVeh && Util.IsVehicleEmpty(MainVehicle))
                 {
                     if (IsNpc && RemoteVehicleHandle != 0)
                     {

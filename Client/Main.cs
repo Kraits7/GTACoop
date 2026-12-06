@@ -98,6 +98,7 @@ namespace GTACoOp
         private static string _activeEmoteDict;
         private static string _activeEmoteName;
         private NativeMenu _emotesMenu;
+        private NativeMenu _tpMenu;
 
         private class ActivePing
         {
@@ -107,6 +108,20 @@ namespace GTACoOp
             public Blip Blip;
         }
         private static readonly List<ActivePing> _activePings = new List<ActivePing>();
+        private static readonly Dictionary<long, int> _recentServerKillfeeds = new Dictionary<long, int>();
+
+        public static bool WasKillfeedRecentlyShown(long playerId)
+        {
+            lock (_recentServerKillfeeds)
+            {
+                int ts;
+                if (_recentServerKillfeeds.TryGetValue(playerId, out ts))
+                {
+                    return Game.GameTime - ts < 3000;
+                }
+                return false;
+            }
+        }
 
         public static long LocalPlayerId => _client != null ? _client.UniqueIdentifier : 0;
 
@@ -482,6 +497,51 @@ namespace GTACoOp
             _emotesMenu.Add(stopEmoteItem);
             _mainMenu.AddSubMenu(_emotesMenu);
 
+            _tpMenu = new NativeMenu("GTA CooP", "Teleport to Player");
+            _tpMenu.Opening += (s, e) =>
+            {
+                _tpMenu.Clear();
+                lock (Opponents)
+                {
+                    if (Opponents.Count == 0)
+                    {
+                        _tpMenu.Add(new NativeItem("No players online") { Enabled = false });
+                        return;
+                    }
+                    foreach (var pair in Opponents)
+                    {
+                        var opp = pair.Value;
+                        if (opp == null) continue;
+                        var item = new NativeItem(opp.Name ?? ("Player " + pair.Key));
+                        item.Activated += (sender, args) =>
+                        {
+                            Vector3 dest = opp.IsInVehicle ? opp.VehiclePosition : opp.Position;
+                            Ped me = Game.Player.Character;
+                            if (me != null && me.Exists())
+                            {
+                                if (opp.IsInVehicle && opp.MainVehicle != null && opp.MainVehicle.Exists())
+                                {
+                                    int seat = Util.GetFreePassengerSeat(opp.MainVehicle);
+                                    if (seat >= 0)
+                                    {
+                                        me.SetIntoVehicle(opp.MainVehicle, (VehicleSeat)seat);
+                                        Notification.Show("~g~Вы сели к ~b~" + (opp.Name ?? "игроку") + "~g~.");
+                                        _tpMenu.Visible = false;
+                                        return;
+                                    }
+                                }
+                                Entity targetEnt = me.IsInVehicle() && me.CurrentVehicle != null ? (Entity)me.CurrentVehicle : me;
+                                targetEnt.Position = dest + new Vector3(1.5f, 1.5f, 0.5f);
+                                Notification.Show("~g~Телепорт к ~b~" + (opp.Name ?? "игроку") + "~g~.");
+                                _tpMenu.Visible = false;
+                            }
+                        };
+                        _tpMenu.Add(item);
+                    }
+                }
+            };
+            _mainMenu.AddSubMenu(_tpMenu);
+
             _mainMenu.Add(aboutItem);
 
             var nameItem = new NativeItem("Display Name");
@@ -685,6 +745,7 @@ namespace GTACoOp
             _menuPool.Add(_serverBrowserMenu);
             _menuPool.Add(_settingsMenu);
             _menuPool.Add(_emotesMenu);
+            _menuPool.Add(_tpMenu);
 
             _menuPool.RefreshAll();
             #endregion
@@ -1154,20 +1215,6 @@ namespace GTACoOp
                 if (veh.IsInBurnout)
                     obj.Flag |= (byte)VehicleDataFlags.InBurnout;
 
-                bool vehAiming = Game.IsControlPressed(GTA.Control.VehicleAim);
-                bool vehShooting = ped.IsShooting && ped.Weapons.Current?.AmmoInClip != 0;
-                if (vehAiming || vehShooting)
-                {
-                    obj.IsAiming = vehAiming;
-                    obj.IsShooting = vehShooting;
-                    obj.WeaponHash = ped.Weapons.Current != null ? (int)ped.Weapons.Current.Hash : 0;
-                    var crosshair = World.GetCrosshairCoordinates();
-                    obj.AimCoords = (crosshair.DidHit
-                        ? crosshair.HitPosition
-                        : ScreenRelToWorld(GameplayCamera.Position, GameplayCamera.Rotation, new Vector2(0, 0))).ToLVector();
-                    if (vehShooting) RegisterCombatAction();
-                }
-
                 var bin = SerializeBinary(obj);
 
                 var msg = _client.CreateMessage();
@@ -1182,7 +1229,7 @@ namespace GTACoOp
             }
             else
             {
-                bool shooting = ped.IsShooting && ped.Weapons.Current?.AmmoInClip != 0;
+                bool shooting = ped.IsShooting && ped.Weapons?.Current != null && ped.Weapons.Current.AmmoInClip != 0;
 
                 GTA.Math.Vector3 aimCoord = new GTA.Math.Vector3();
                 if (shooting)
@@ -1197,7 +1244,7 @@ namespace GTACoOp
                 obj.Quaternion = ped.Quaternion.ToLQuaternion();
                 obj.Velocity = ped.Velocity.ToLVector();
                 obj.PedModelHash = ped.Model.Hash;
-                obj.WeaponHash = (int)ped.Weapons.Current.Hash;
+                obj.WeaponHash = ped.Weapons?.Current != null ? (int)ped.Weapons.Current.Hash : 0;
                 obj.PlayerHealth = ped.Health;
                 obj.Armor = ped.Armor;
                 obj.ExtendedFlag = npcExtFlags;
@@ -2160,6 +2207,18 @@ namespace GTACoOp
 
             switch (name)
             {
+                case "builtin:killfeed":
+                    {
+                        if (data != null && data.Length >= 8)
+                        {
+                            long victimId = BitConverter.ToInt64(data, 0);
+                            lock (_recentServerKillfeeds)
+                            {
+                                _recentServerKillfeeds[victimId] = Game.GameTime;
+                            }
+                        }
+                    }
+                    break;
                 case "builtin:ping":
                     {
                         try
@@ -2170,6 +2229,7 @@ namespace GTACoOp
                             float z = reader.ReadSingle();
                             AddActivePing(senderName, new Vector3(x, y, z));
                             Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "PIN_BUTTON", "ATM_SOUNDS", true);
+                            Notification.Show("~y~• ~b~" + senderName + " ~w~поставил метку на карте!");
                         }
                         catch (Exception) { }
                     }
