@@ -94,6 +94,34 @@ namespace GTACoOp
         private static int _lastPauseWarnTime;
         private static bool _strictAntiEsc = false;
 
+        // Synced Emotes & Tactical Ping
+        private static string _activeEmoteDict;
+        private static string _activeEmoteName;
+        private NativeMenu _emotesMenu;
+
+        private class ActivePing
+        {
+            public string Sender;
+            public Vector3 Position;
+            public int ExpiresAt;
+            public Blip Blip;
+        }
+        private static readonly List<ActivePing> _activePings = new List<ActivePing>();
+
+        public static long LocalPlayerId => _client != null ? _client.UniqueIdentifier : 0;
+
+        public static void SendWorldSharingStop()
+        {
+            if (_client == null || _client.ConnectionStatus != NetConnectionStatus.Connected) return;
+            var msg = _client.CreateMessage();
+            var obj = new PlayerDisconnect { Id = _client.UniqueIdentifier };
+            var bin = SerializeBinary(obj);
+            msg.Write((int)PacketType.WorldSharingStop);
+            msg.Write(bin.Length);
+            msg.Write(bin);
+            _client.SendMessage(msg, NetDeliveryMethod.ReliableOrdered, 3);
+        }
+
         // Verified GTA V 64-bit native hashes
         private const Hash N_IS_PED_RAGDOLL = Hash.IS_PED_RAGDOLL;
         private const Hash N_SET_PED_TO_RAGDOLL = Hash.SET_PED_TO_RAGDOLL;
@@ -177,6 +205,10 @@ namespace GTACoOp
             if (Function.Call<bool>(N_IS_PED_VAULTING, ped.Handle)) flags |= (uint)PedExtendedFlags.IsVaulting;
             if (Function.Call<bool>(N_GET_IS_TASK_ACTIVE, ped.Handle, 1)) flags |= (uint)PedExtendedFlags.IsOnLadder;
             if (Function.Call<bool>(N_IS_PED_GETTING_UP, ped.Handle)) flags |= (uint)PedExtendedFlags.IsGettingUp;
+            if (Function.Call<bool>(N_GET_IS_TASK_ACTIVE, ped.Handle, 160) || ped.VehicleTryingToEnter != null)
+                flags |= (uint)PedExtendedFlags.IsEnteringVehicle;
+            if (Function.Call<bool>(N_GET_IS_TASK_ACTIVE, ped.Handle, 2))
+                flags |= (uint)PedExtendedFlags.IsExitingVehicle;
 
             if (Function.Call<bool>(N_IS_PED_SPRINTING, ped.Handle))
             {
@@ -231,24 +263,35 @@ namespace GTACoOp
         public Main()
         {
 #if VOICE
-            //NAUDIO
-            _waveInput = new WaveInEvent();
-            _waveOutput = new WaveOut();
-            _waveInput.BufferMilliseconds = 15;
-            _waveInput.NumberOfBuffers = 3;
+            try
+            {
+                if (WaveIn.DeviceCount > 0)
+                {
+                    _waveInput = new WaveInEvent();
+                    _waveInput.BufferMilliseconds = 15;
+                    _waveInput.NumberOfBuffers = 3;
+                    _waveInput.DeviceNumber = 0;
+                    _waveInput.DataAvailable += SendVoiceData;
+                    _waveInput.WaveFormat = new WaveFormat(44200, 2);
 
-            // Sets the input device is the default one.
-            _waveInput.DeviceNumber = 0;
-            _waveInput.DataAvailable += SendVoiceData;
-            _waveInput.WaveFormat = new WaveFormat(44200, 2);
+                    var voiceStream = new MemoryStream();
+                    _waveWriter = new WaveFileWriter(voiceStream, _waveInput.WaveFormat);
+                    _playBuffer = new BufferedWaveProvider(_waveInput.WaveFormat);
+                }
+                else
+                {
+                    _playBuffer = new BufferedWaveProvider(new WaveFormat(44200, 2));
+                }
 
-            var voiceStream = new MemoryStream();
-            _waveWriter = new WaveFileWriter(voiceStream, _waveInput.WaveFormat);
-
-            _playBuffer = new BufferedWaveProvider(_waveInput.WaveFormat);
-
-            _waveOutput.Init(_playBuffer);
-            _waveOutput.Play();
+                _waveOutput = new WaveOut();
+                _waveOutput.Init(_playBuffer);
+                _waveOutput.Play();
+            }
+            catch (Exception)
+            {
+                _waveInput = null;
+                _waveOutput = null;
+            }
 #endif
             try
             {
@@ -425,6 +468,20 @@ namespace GTACoOp
             _mainMenu.Add(portItem);
             _mainMenu.Add(_passItem);
             _mainMenu.AddSubMenu(_settingsMenu);
+
+            _emotesMenu = new NativeMenu("GTA CooP", "Emotes (Synced)");
+            AddEmoteItem("Wave", "friends@frj@ig_1", "wave_a");
+            AddEmoteItem("Salute", "anim@mp_player_intincarsalutestd@ds@", "idle_a");
+            AddEmoteItem("Thumbs Up", "anim@mp_player_intincarthumbs_upstd@ds@", "idle_a");
+            AddEmoteItem("Middle Finger", "anim@mp_player_intselfiethe_bird", "idle_a");
+            AddEmoteItem("Hands Up (Surrender)", "missminuteman_1ig_2", "handsup_base");
+            AddEmoteItem("Dance", "anim@amb@nightclub@dancers@solomun_entourage@", "mi_dance_facedj_17_v1_male^1");
+            AddEmoteItem("Smoke", "amb@world_human_smoking@male@male_a@enter", "enter");
+            var stopEmoteItem = new NativeItem("Stop Emote");
+            stopEmoteItem.Activated += (s, item) => StopLocalEmote();
+            _emotesMenu.Add(stopEmoteItem);
+            _mainMenu.AddSubMenu(_emotesMenu);
+
             _mainMenu.Add(aboutItem);
 
             var nameItem = new NativeItem("Display Name");
@@ -627,6 +684,7 @@ namespace GTACoOp
             _menuPool.Add(_mainMenu);
             _menuPool.Add(_serverBrowserMenu);
             _menuPool.Add(_settingsMenu);
+            _menuPool.Add(_emotesMenu);
 
             _menuPool.RefreshAll();
             #endregion
@@ -738,15 +796,153 @@ namespace GTACoOp
         private static int _tickRate = 60;
         private static int _lastFullDataSend;
 
+        private void AddEmoteItem(string title, string dict, string anim)
+        {
+            var item = new NativeItem(title);
+            item.Activated += (s, args) => PlayLocalEmote(dict, anim);
+            _emotesMenu.Add(item);
+        }
+
+        private void PlayLocalEmote(string dict, string anim)
+        {
+            Ped player = Game.Player.Character;
+            if (player == null || !player.Exists() || player.IsInVehicle()) return;
+            if (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, dict))
+            {
+                Function.Call(Hash.REQUEST_ANIM_DICT, dict);
+                int timeout = Game.GameTime + 1000;
+                while (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, dict) && Game.GameTime < timeout)
+                {
+                    Script.Yield();
+                }
+            }
+            if (Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, dict))
+            {
+                _activeEmoteDict = dict;
+                _activeEmoteName = anim;
+                Function.Call(Hash.TASK_PLAY_ANIM, player.Handle, dict, anim, 8f, -8f, -1, 1, 0f, false, false, false);
+            }
+        }
+
+        private void StopLocalEmote()
+        {
+            Ped player = Game.Player.Character;
+            if (player != null && player.Exists() && !string.IsNullOrEmpty(_activeEmoteDict) && !string.IsNullOrEmpty(_activeEmoteName))
+            {
+                player.Task.ClearAnimation(_activeEmoteDict, _activeEmoteName);
+            }
+            _activeEmoteDict = null;
+            _activeEmoteName = null;
+        }
+
+        private void SendTacticalPing()
+        {
+            if (!IsOnServer()) return;
+            var crosshair = World.GetCrosshairCoordinates();
+            Vector3 target = crosshair.DidHit
+                ? crosshair.HitPosition
+                : ScreenRelToWorld(GameplayCamera.Position, GameplayCamera.Rotation, new Vector2(0, 0));
+
+            AddActivePing(PlayerSettings.Username ?? "You", target);
+            Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "WAYPOINT_SET", "HUD_FRONTEND_DEFAULT_SOUNDSET", true);
+
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms))
+            {
+                bw.Write(target.X);
+                bw.Write(target.Y);
+                bw.Write(target.Z);
+                var payload = ms.ToArray();
+                var msg = _client.CreateMessage();
+                msg.Write((int)PacketType.PluginMessage);
+                msg.Write("builtin:ping");
+                msg.Write(payload.Length);
+                msg.Write(payload);
+                _client.SendMessage(msg, NetDeliveryMethod.ReliableOrdered, 0);
+            }
+        }
+
+        private static void AddActivePing(string sender, Vector3 pos)
+        {
+            var blip = World.CreateBlip(pos);
+            if (blip != null)
+            {
+                blip.Sprite = BlipSprite.Standard;
+                blip.Color = BlipColor.Yellow;
+                blip.Scale = 0.85f;
+                Function.Call(Hash.BEGIN_TEXT_COMMAND_SET_BLIP_NAME, "STRING");
+                Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, "Ping: " + sender);
+                Function.Call(Hash.END_TEXT_COMMAND_SET_BLIP_NAME, blip);
+            }
+
+            lock (_activePings)
+            {
+                _activePings.Add(new ActivePing
+                {
+                    Sender = sender,
+                    Position = pos,
+                    ExpiresAt = Game.GameTime + 15000,
+                    Blip = blip
+                });
+            }
+        }
+
+        private static void RenderTacticalPings()
+        {
+            int now = Game.GameTime;
+            Ped player = Game.Player.Character;
+            if (player == null || !player.Exists()) return;
+
+            lock (_activePings)
+            {
+                for (int i = _activePings.Count - 1; i >= 0; i--)
+                {
+                    var ping = _activePings[i];
+                    if (now > ping.ExpiresAt)
+                    {
+                        if (ping.Blip != null && ping.Blip.Exists()) ping.Blip.Delete();
+                        _activePings.RemoveAt(i);
+                        continue;
+                    }
+
+                    World.DrawMarker(MarkerType.VerticalCylinder, ping.Position, Vector3.Zero, Vector3.Zero,
+                        new Vector3(0.8f, 0.8f, 3.0f), System.Drawing.Color.FromArgb(160, 255, 220, 40));
+
+                    float dist = player.Position.DistanceTo(ping.Position);
+                    if (dist < 300f)
+                    {
+                        Vector3 labelPos = ping.Position + new Vector3(0f, 0f, 3.4f);
+                        Function.Call(Hash.SET_DRAW_ORIGIN, labelPos.X, labelPos.Y, labelPos.Z, 0);
+                        try
+                        {
+                            new LemonUI.Elements.ScaledText(new System.Drawing.Point(0, 0), $"{ping.Sender} [{dist:0}m]", 0.38f, GTA.UI.Font.ChaletLondon)
+                            {
+                                Outline = true,
+                                Alignment = GTA.UI.Alignment.Center,
+                                Color = System.Drawing.Color.Yellow
+                            }.Draw();
+                        }
+                        finally
+                        {
+                            Function.Call(Hash.CLEAR_DRAW_ORIGIN);
+                        }
+                    }
+                }
+            }
+        }
+
         public static void SendPlayerData(bool force = false)
         {
+            if (_client == null || _client.ConnectionStatus != NetConnectionStatus.Connected) return;
             if (!force && Game.GameTime - _lastDataSend < 1000 / _tickRate) return;
             _lastDataSend = Game.GameTime;
 
             var player = Game.Player.Character;
+            if (player == null || !player.Exists()) return;
             if (player.IsInVehicle())
             {
                 var veh = player.CurrentVehicle;
+                if (veh == null || !veh.Exists()) return;
 
                 var obj = new VehicleData();
                 obj.Position = veh.Position.ToLVector();
@@ -794,6 +990,20 @@ namespace GTACoOp
                 if (veh.IsInBurnout)
                     obj.Flag |= (byte)VehicleDataFlags.InBurnout;
 
+                bool vehAiming = Game.IsControlPressed(GTA.Control.VehicleAim);
+                bool vehShooting = player.IsShooting && player.Weapons.Current?.AmmoInClip != 0;
+                if (vehAiming || vehShooting)
+                {
+                    obj.IsAiming = vehAiming;
+                    obj.IsShooting = vehShooting;
+                    obj.WeaponHash = player.Weapons.Current != null ? (int)player.Weapons.Current.Hash : 0;
+                    var crosshair = World.GetCrosshairCoordinates();
+                    obj.AimCoords = (crosshair.DidHit
+                        ? crosshair.HitPosition
+                        : ScreenRelToWorld(GameplayCamera.Position, GameplayCamera.Rotation, new Vector2(0, 0))).ToLVector();
+                    if (vehShooting) RegisterCombatAction();
+                }
+
                 var bin = SerializeBinary(obj);
 
                 var msg = _client.CreateMessage();
@@ -832,11 +1042,37 @@ namespace GTACoOp
                 obj.Quaternion = player.Quaternion.ToLQuaternion();
                 obj.Velocity = player.Velocity.ToLVector();
                 obj.PedModelHash = player.Model.Hash;
-                obj.WeaponHash = (int)player.Weapons.Current.Hash;
+                obj.WeaponHash = player.Weapons.Current != null ? (int)player.Weapons.Current.Hash : 0;
                 obj.PlayerHealth = player.Health;
                 obj.Armor = player.Armor;
                 obj.ExtendedFlag = extFlags;
                 obj.MoveBlendRatio = moveBlend;
+
+                if ((extFlags & (uint)PedExtendedFlags.IsEnteringVehicle) != 0)
+                {
+                    var enterVeh = player.VehicleTryingToEnter;
+                    if (enterVeh != null && enterVeh.Exists())
+                    {
+                        obj.EnteringVehicleModel = enterVeh.Model.Hash;
+                        obj.EnteringVehiclePos = enterVeh.Position.ToLVector();
+                        obj.EnteringVehicleSeat = Function.Call<int>(Hash.GET_SEAT_PED_IS_TRYING_TO_ENTER, player.Handle);
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(_activeEmoteDict) && !string.IsNullOrEmpty(_activeEmoteName))
+                {
+                    if (player.Velocity.Length() > 0.6f || aiming || shooting ||
+                        (extFlags & ((uint)PedExtendedFlags.IsEnteringVehicle | (uint)PedExtendedFlags.IsRagdoll)) != 0)
+                    {
+                        _activeEmoteDict = null;
+                        _activeEmoteName = null;
+                    }
+                    else
+                    {
+                        obj.AnimDict = _activeEmoteDict;
+                        obj.AnimName = _activeEmoteName;
+                    }
+                }
 
                 if (Game.GameTime >= _lastFullDataSend + 3000)
                 {
@@ -874,9 +1110,12 @@ namespace GTACoOp
 
         public static void SendPedData(Ped ped)
         {
+            if (_client == null || _client.ConnectionStatus != NetConnectionStatus.Connected) return;
+            if (ped == null || !ped.Exists()) return;
             if (ped.IsInVehicle())
             {
                 var veh = ped.CurrentVehicle;
+                if (veh == null || !veh.Exists()) return;
 
                 var obj = new VehicleData();
                 obj.Position = veh.Position.ToLVector();
@@ -889,6 +1128,7 @@ namespace GTACoOp
                 obj.PlayerHealth = ped.Health;
                 obj.VehicleHealth = veh.Health;
                 obj.VehicleSeat = Util.GetPedSeat(ped);
+                obj.VehicleHandle = veh.Handle;
                 obj.Name = ped.Handle.ToString();
                 obj.Speed = veh.Speed;
                 obj.WheelSpeed = veh.WheelSpeed;
@@ -913,6 +1153,20 @@ namespace GTACoOp
 
                 if (veh.IsInBurnout)
                     obj.Flag |= (byte)VehicleDataFlags.InBurnout;
+
+                bool vehAiming = Game.IsControlPressed(GTA.Control.VehicleAim);
+                bool vehShooting = ped.IsShooting && ped.Weapons.Current?.AmmoInClip != 0;
+                if (vehAiming || vehShooting)
+                {
+                    obj.IsAiming = vehAiming;
+                    obj.IsShooting = vehShooting;
+                    obj.WeaponHash = ped.Weapons.Current != null ? (int)ped.Weapons.Current.Hash : 0;
+                    var crosshair = World.GetCrosshairCoordinates();
+                    obj.AimCoords = (crosshair.DidHit
+                        ? crosshair.HitPosition
+                        : ScreenRelToWorld(GameplayCamera.Position, GameplayCamera.Rotation, new Vector2(0, 0))).ToLVector();
+                    if (vehShooting) RegisterCombatAction();
+                }
 
                 var bin = SerializeBinary(obj);
 
@@ -1091,24 +1345,20 @@ namespace GTACoOp
                 if (time > 50 && _lastDead)
                     _lastDead = false;
 
-                if (PlayerSettings.DisableTraffic)
+                if (PlayerSettings.DisableTraffic || (PlayerSettings.SyncWorld && !PedThread.IsZoneTrafficHost))
                 {
                     Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
                     Function.Call(Hash.SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
                     Function.Call(Hash.SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
                 }
 
-                if (PlayerSettings.DisablePeds)
+                if (PlayerSettings.DisablePeds || (PlayerSettings.SyncWorld && !PedThread.IsZoneTrafficHost))
                 {
                     Function.Call(Hash.SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f);
                     Function.Call(Hash.SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, 0f, 0f);
                 }
 
-                if (PlayerSettings.SyncWorld || PlayerSettings.DisableTraffic || PlayerSettings.DisablePeds)
-                {
-                    Function.Call((Hash)0x2F9A292AD0A3BD89);
-                    Function.Call((Hash)0x5F3B7749C112D552);
-                }
+                RenderTacticalPings();
                 Function.Call(Hash.SET_TIME_SCALE, 1f);
 
                 lock (_threadJumping)
@@ -1183,6 +1433,11 @@ namespace GTACoOp
                 {
                     _mainMenu.Visible = true;
                 }
+            }
+
+            if (e.KeyCode == Keys.K && IsOnServer() && !_chat.IsFocused)
+            {
+                SendTacticalPing();
             }
 
             if (e.KeyCode == Keys.G && !Game.Player.Character.IsInVehicle() && IsOnServer() && !_chat.IsFocused)
@@ -1352,6 +1607,10 @@ namespace GTACoOp
                                     Opponents[data.Id].LandingGear = data.LandingGearState;
                                     Opponents[data.Id].Livery = data.Livery;
                                     Opponents[data.Id].PedProps = data.PedProps;
+                                    Opponents[data.Id].IsVehicleAiming = data.IsAiming;
+                                    Opponents[data.Id].IsVehicleShooting = data.IsShooting;
+                                    Opponents[data.Id].VehicleAimCoords = data.AimCoords != null ? data.AimCoords.ToVector() : Vector3.Zero;
+                                    Opponents[data.Id].VehicleWeaponHash = data.WeaponHash;
                                 }
                             }
                             break;
@@ -1400,6 +1659,11 @@ namespace GTACoOp
                                     Opponents[data.Id].ExtendedFlags = data.ExtendedFlag;
                                     Opponents[data.Id].MoveBlendRatio = data.MoveBlendRatio;
                                     Opponents[data.Id].PedProps = data.PedProps;
+                                    Opponents[data.Id].EnteringVehicleModel = data.EnteringVehicleModel;
+                                    Opponents[data.Id].EnteringVehicleSeat = data.EnteringVehicleSeat;
+                                    Opponents[data.Id].EnteringVehiclePos = data.EnteringVehiclePos != null ? data.EnteringVehiclePos.ToVector() : Vector3.Zero;
+                                    Opponents[data.Id].AnimDict = data.AnimDict;
+                                    Opponents[data.Id].AnimName = data.AnimName;
                                 }
                             }
                             break;
@@ -1409,47 +1673,50 @@ namespace GTACoOp
                                 var data = DeserializeBinary<VehicleData>(msg.ReadBytes(len)) as VehicleData;
                                 if (data == null) break;
 
+                                string npcKey = data.Id + ":" + data.Name;
                                 lock (Npcs)
                                 {
-                                    if (!Npcs.ContainsKey(data.Name))
+                                    if (!Npcs.ContainsKey(npcKey))
                                     {
                                         var repr = new SyncPed(data.PedModelHash, data.Position.ToVector(),
                                             data.Quaternion.ToQuaternion(), false);
                                         repr.IsNpc = true;
-                                        Npcs.Add(data.Name, repr);
-                                        Npcs[data.Name].Name = "";
-                                        Npcs[data.Name].Host = data.Id;
+                                        Npcs.Add(npcKey, repr);
+                                        Npcs[npcKey].Name = "";
+                                        Npcs[npcKey].Host = data.Id;
                                     }
 
-                                    Npcs[data.Name].IsNpc = true;
-                                    Npcs[data.Name].LastUpdateReceived = Game.GameTime;
-                                    Npcs[data.Name].VehiclePosition = data.Position.ToVector();
-                                    Npcs[data.Name].VehicleVelocity = data.Velocity.ToVector();
-                                    Npcs[data.Name].ModelHash = data.PedModelHash;
-                                    Npcs[data.Name].VehicleHash = data.VehicleModelHash;
-                                    Npcs[data.Name].VehicleRotation = data.Quaternion.ToQuaternion();
-                                    Npcs[data.Name].PedHealth = data.PlayerHealth;
-                                    Npcs[data.Name].VehicleHealth = data.VehicleHealth;
-                                    Npcs[data.Name].VehiclePrimaryColor = data.PrimaryColor;
-                                    Npcs[data.Name].VehicleSecondaryColor = data.SecondaryColor;
-                                    Npcs[data.Name].VehicleSeat = data.VehicleSeat;
-                                    Npcs[data.Name].IsInVehicle = true;
+                                    Npcs[npcKey].IsNpc = true;
+                                    Npcs[npcKey].Host = data.Id;
+                                    Npcs[npcKey].RemoteVehicleHandle = data.VehicleHandle;
+                                    Npcs[npcKey].LastUpdateReceived = Game.GameTime;
+                                    Npcs[npcKey].VehiclePosition = data.Position.ToVector();
+                                    Npcs[npcKey].VehicleVelocity = data.Velocity.ToVector();
+                                    Npcs[npcKey].ModelHash = data.PedModelHash;
+                                    Npcs[npcKey].VehicleHash = data.VehicleModelHash;
+                                    Npcs[npcKey].VehicleRotation = data.Quaternion.ToQuaternion();
+                                    Npcs[npcKey].PedHealth = data.PlayerHealth;
+                                    Npcs[npcKey].VehicleHealth = data.VehicleHealth;
+                                    Npcs[npcKey].VehiclePrimaryColor = data.PrimaryColor;
+                                    Npcs[npcKey].VehicleSecondaryColor = data.SecondaryColor;
+                                    Npcs[npcKey].VehicleSeat = data.VehicleSeat;
+                                    Npcs[npcKey].IsInVehicle = true;
 
-                                    Npcs[data.Name].IsHornPressed = (data.Flag & (byte)VehicleDataFlags.PressingHorn) > 0;
-                                    Npcs[data.Name].Siren = (data.Flag & (byte)VehicleDataFlags.SirenActive) > 0;
-                                    Npcs[data.Name].IsInBurnout = (data.Flag & (short)VehicleDataFlags.InBurnout) > 0;
-                                    Npcs[data.Name].HighBeamsOn = (data.Flag & (short)VehicleDataFlags.HighBeamsOn) > 0;
-                                    Npcs[data.Name].LightsOn = (data.Flag & (short)VehicleDataFlags.LightsOn) > 0;
-                                    Npcs[data.Name].IsEngineRunning = (data.Flag & (short)VehicleDataFlags.EngineRunning) > 0;
+                                    Npcs[npcKey].IsHornPressed = (data.Flag & (byte)VehicleDataFlags.PressingHorn) > 0;
+                                    Npcs[npcKey].Siren = (data.Flag & (byte)VehicleDataFlags.SirenActive) > 0;
+                                    Npcs[npcKey].IsInBurnout = (data.Flag & (short)VehicleDataFlags.InBurnout) > 0;
+                                    Npcs[npcKey].HighBeamsOn = (data.Flag & (short)VehicleDataFlags.HighBeamsOn) > 0;
+                                    Npcs[npcKey].LightsOn = (data.Flag & (short)VehicleDataFlags.LightsOn) > 0;
+                                    Npcs[npcKey].IsEngineRunning = (data.Flag & (short)VehicleDataFlags.EngineRunning) > 0;
 
-                                    Npcs[data.Name].Speed = data.Speed;
-                                    Npcs[data.Name].WheelSpeed = data.WheelSpeed;
-                                    Npcs[data.Name].Steering = data.Steering;
-                                    Npcs[data.Name].RadioStation = data.RadioStation;
-                                    Npcs[data.Name].Plate = data.Plate;
-                                    Npcs[data.Name].LandingGear = data.LandingGearState;
-                                    Npcs[data.Name].Livery = data.Livery;
-                                    Npcs[data.Name].PedProps = data.PedProps;
+                                    Npcs[npcKey].Speed = data.Speed;
+                                    Npcs[npcKey].WheelSpeed = data.WheelSpeed;
+                                    Npcs[npcKey].Steering = data.Steering;
+                                    Npcs[npcKey].RadioStation = data.RadioStation;
+                                    Npcs[npcKey].Plate = data.Plate;
+                                    Npcs[npcKey].LandingGear = data.LandingGearState;
+                                    Npcs[npcKey].Livery = data.Livery;
+                                    Npcs[npcKey].PedProps = data.PedProps;
                                 }
                             }
                             break;
@@ -1459,37 +1726,39 @@ namespace GTACoOp
                                 var data = DeserializeBinary<PedData>(msg.ReadBytes(len)) as PedData;
                                 if (data == null) break;
 
+                                string npcKey = data.Id + ":" + data.Name;
                                 lock (Npcs)
                                 {
-                                    if (!Npcs.ContainsKey(data.Name))
+                                    if (!Npcs.ContainsKey(npcKey))
                                     {
                                         var repr = new SyncPed(data.PedModelHash, data.Position.ToVector(),
                                             data.Quaternion.ToQuaternion(), false);
                                         repr.IsNpc = true;
-                                        Npcs.Add(data.Name, repr);
-                                        Npcs[data.Name].Name = "";
-                                        Npcs[data.Name].Host = data.Id;
+                                        Npcs.Add(npcKey, repr);
+                                        Npcs[npcKey].Name = "";
+                                        Npcs[npcKey].Host = data.Id;
                                     }
 
-                                    Npcs[data.Name].IsNpc = true;
-                                    Npcs[data.Name].LastUpdateReceived = Game.GameTime;
-                                    Npcs[data.Name].Position = data.Position.ToVector();
-                                    Npcs[data.Name].Velocity = data.Velocity != null ? data.Velocity.ToVector() : Vector3.Zero;
-                                    Npcs[data.Name].ModelHash = data.PedModelHash;
-                                    Npcs[data.Name].Rotation = data.Quaternion.ToQuaternion();
-                                    Npcs[data.Name].PedHealth = data.PlayerHealth;
-                                    Npcs[data.Name].PedArmor = data.Armor;
-                                    Npcs[data.Name].IsInVehicle = false;
-                                    Npcs[data.Name].AimCoords = data.AimCoords.ToVector();
-                                    Npcs[data.Name].CurrentWeapon = data.WeaponHash;
-                                    Npcs[data.Name].IsAiming = (data.Flag & (byte)PedDataFlags.IsAiming) > 0;
-                                    Npcs[data.Name].IsJumping = (data.Flag & (byte)PedDataFlags.IsJumping) > 0;
-                                    Npcs[data.Name].IsFalling = (data.Flag & (byte)PedDataFlags.IsFalling) > 0;
-                                    Npcs[data.Name].IsShooting = (data.Flag & (byte)PedDataFlags.IsShooting) > 0;
-                                    Npcs[data.Name].IsParachuteOpen = (data.Flag & (byte)PedDataFlags.IsParachuteOpen) > 0;
-                                    Npcs[data.Name].IsInParachuteFreeFall = (data.Flag & (byte)PedDataFlags.IsInParachuteFreeFall) > 0;
-                                    Npcs[data.Name].ExtendedFlags = data.ExtendedFlag;
-                                    Npcs[data.Name].MoveBlendRatio = data.MoveBlendRatio;
+                                    Npcs[npcKey].IsNpc = true;
+                                    Npcs[npcKey].Host = data.Id;
+                                    Npcs[npcKey].LastUpdateReceived = Game.GameTime;
+                                    Npcs[npcKey].Position = data.Position.ToVector();
+                                    Npcs[npcKey].Velocity = data.Velocity != null ? data.Velocity.ToVector() : Vector3.Zero;
+                                    Npcs[npcKey].ModelHash = data.PedModelHash;
+                                    Npcs[npcKey].Rotation = data.Quaternion.ToQuaternion();
+                                    Npcs[npcKey].PedHealth = data.PlayerHealth;
+                                    Npcs[npcKey].PedArmor = data.Armor;
+                                    Npcs[npcKey].IsInVehicle = false;
+                                    Npcs[npcKey].AimCoords = data.AimCoords.ToVector();
+                                    Npcs[npcKey].CurrentWeapon = data.WeaponHash;
+                                    Npcs[npcKey].IsAiming = (data.Flag & (byte)PedDataFlags.IsAiming) > 0;
+                                    Npcs[npcKey].IsJumping = (data.Flag & (byte)PedDataFlags.IsJumping) > 0;
+                                    Npcs[npcKey].IsFalling = (data.Flag & (byte)PedDataFlags.IsFalling) > 0;
+                                    Npcs[npcKey].IsShooting = (data.Flag & (byte)PedDataFlags.IsShooting) > 0;
+                                    Npcs[npcKey].IsParachuteOpen = (data.Flag & (byte)PedDataFlags.IsParachuteOpen) > 0;
+                                    Npcs[npcKey].IsInParachuteFreeFall = (data.Flag & (byte)PedDataFlags.IsInParachuteFreeFall) > 0;
+                                    Npcs[npcKey].ExtendedFlags = data.ExtendedFlag;
+                                    Npcs[npcKey].MoveBlendRatio = data.MoveBlendRatio;
                                 }
                             }
                             break;
@@ -1706,7 +1975,11 @@ namespace GTACoOp
 
                             Util.DisplayHelpText("Press ~INPUT_MULTIPLAYER_INFO~ to view a list of online players");
 #if VOICE
-                            if (WaveIn.DeviceCount > 0) _waveInput.StartRecording();
+                            try
+                            {
+                                if (_waveInput != null && WaveIn.DeviceCount > 0) _waveInput.StartRecording();
+                            }
+                            catch (Exception) { }
 #endif
 
                             // close F9 menu when connected
@@ -1724,8 +1997,20 @@ namespace GTACoOp
                             UpdateStatusText(null);
 
 #if VOICE
-                            if (WaveIn.DeviceCount > 0) _waveInput.StopRecording();
+                            try
+                            {
+                                if (_waveInput != null && WaveIn.DeviceCount > 0) _waveInput.StopRecording();
+                            }
+                            catch (Exception) { }
 #endif
+
+                            lock (_activePings)
+                            {
+                                foreach (var p in _activePings)
+                                    if (p.Blip != null && p.Blip.Exists()) p.Blip.Delete();
+                                _activePings.Clear();
+                            }
+                            lock (SyncPed.NpcVehicles) SyncPed.NpcVehicles.Clear();
 
                             lock (Opponents)
                             {
@@ -1801,9 +2086,7 @@ namespace GTACoOp
                     var item = new NativeItem(data.ServerName);
 
                     TextInfo textinfo = new CultureInfo("en-US", false).TextInfo;
-                    string title = textinfo.ToTitleCase(data.Gamemode.ToString());
-
-                    var gamemode = data.Gamemode == null ? "Unknown" : title;
+                    var gamemode = string.IsNullOrEmpty(data.Gamemode) ? "Unknown" : textinfo.ToTitleCase(data.Gamemode);
 
                     item.AltTitle = gamemode + " | " + data.PlayerCount + "/" + data.MaxPlayers;
                     item.Description = description;
@@ -1851,12 +2134,22 @@ namespace GTACoOp
         {
             lock (_entityCleanup)
             {
-                _entityCleanup.ForEach(ent => Entity.FromHandle(ent).Delete());
+                foreach (var ent in _entityCleanup)
+                {
+                    if (ent == 0) continue;
+                    var entity = Entity.FromHandle(ent);
+                    if (entity != null && entity.Exists()) entity.Delete();
+                }
                 _entityCleanup.Clear();
             }
             lock (_blipCleanup)
             {
-                _blipCleanup.ForEach(blip => new Blip(blip).Delete());
+                foreach (var b in _blipCleanup)
+                {
+                    if (b == 0) continue;
+                    var blip = new Blip(b);
+                    if (blip.Exists()) blip.Delete();
+                }
                 _blipCleanup.Clear();
             }
         }
@@ -1867,6 +2160,20 @@ namespace GTACoOp
 
             switch (name)
             {
+                case "builtin:ping":
+                    {
+                        try
+                        {
+                            string senderName = reader.ReadString();
+                            float x = reader.ReadSingle();
+                            float y = reader.ReadSingle();
+                            float z = reader.ReadSingle();
+                            AddActivePing(senderName, new Vector3(x, y, z));
+                            Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "PIN_BUTTON", "ATM_SOUNDS", true);
+                        }
+                        catch (Exception) { }
+                    }
+                    break;
                 case "builtin:toggleblips":
                     {
                         var toggle = reader.ReadBoolean();

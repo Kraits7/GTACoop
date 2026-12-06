@@ -880,8 +880,8 @@ namespace GTAServer
                             pedData = pluginPedData.Data;
 
                             pedData.Id = msg.SenderConnection.RemoteUniqueIdentifier;
+                            SendToAll(pedData, PacketType.NpcPedPositionData, NetDeliveryMethod.UnreliableSequenced, client);
                         }
-                        SendToAll(pedData, PacketType.NpcPedPositionData, NetDeliveryMethod.UnreliableSequenced, client);
                     }
                     break;
                 case PacketType.WorldSharingStop:
@@ -952,6 +952,31 @@ namespace GTAServer
                             Name = name,
                             Data = data
                         };
+
+                        if (name == "builtin:ping" && data != null && data.Length <= 256)
+                        {
+                            using (var ms = new MemoryStream())
+                            using (var bw = new BinaryWriter(ms))
+                            {
+                                bw.Write(client.DisplayName ?? "Player");
+                                bw.Write(data);
+                                var relayPayload = ms.ToArray();
+                                var outMsg = Server.CreateMessage();
+                                outMsg.Write((int)PacketType.PluginMessage);
+                                outMsg.Write(name);
+                                outMsg.Write(relayPayload.Length);
+                                outMsg.Write(relayPayload);
+                                lock (Clients)
+                                {
+                                    var targets = Clients
+                                        .Where(c => c.NetConnection != null && c.NetConnection.RemoteUniqueIdentifier != client.NetConnection.RemoteUniqueIdentifier)
+                                        .Select(c => c.NetConnection)
+                                        .ToList();
+                                    if (targets.Count > 0)
+                                        Server.SendMessage(outMsg, targets, NetDeliveryMethod.ReliableOrdered, 0);
+                                }
+                            }
+                        }
 
                         PacketEvents.PluginMessage(client, message);
                     }

@@ -7,6 +7,10 @@ namespace GTACoOp
 {
     public class PedThread : Script
     {
+        public static bool IsZoneTrafficHost { get; private set; } = true;
+        private static bool _wasZoneTrafficHost = true;
+        private static int _lastNpcSendTime = 0;
+
         public PedThread()
         {
             Tick += OnTick;
@@ -16,56 +20,102 @@ namespace GTACoOp
         {
             if (!Main.IsOnServer()) return;
 
+            Ped localPed = Game.Player.Character;
+            if (localPed == null || !localPed.Exists()) return;
+
             const int npcThreshold = 5000; // 5 second timeout
             const int playerThreshold = 60000; // 60 second timeout
 
             Dictionary<long, SyncPed> localOpps = null;
             lock (Main.Opponents) localOpps = new Dictionary<long, SyncPed>(Main.Opponents);
-            for (int i = localOpps.Count - 1; i >= 0; i--)
+            foreach (var key in localOpps.Keys.ToList())
             {
-                if (Game.GameTime - localOpps.ElementAt(i).Value.LastUpdateReceived > playerThreshold)
+                var opp = localOpps[key];
+                if (opp == null || Game.GameTime - opp.LastUpdateReceived > playerThreshold)
                 {
-                    var key = localOpps.ElementAt(i).Key;
-                    localOpps[key].Clear();
+                    opp?.Clear();
                     localOpps.Remove(key);
                 }
             }
 
             Dictionary<string, SyncPed> localNpcs = null;
             lock (Main.Npcs) localNpcs = new Dictionary<string, SyncPed>(Main.Npcs);
-            for (int i = localNpcs.Count - 1; i >= 0; i--)
+            foreach (var key in localNpcs.Keys.ToList())
             {
-                if (Game.GameTime - localNpcs.ElementAt(i).Value.LastUpdateReceived > npcThreshold)
+                var npc = localNpcs[key];
+                if (npc == null || Game.GameTime - npc.LastUpdateReceived > npcThreshold)
                 {
-                    var key = localNpcs.ElementAt(i).Key;
-                    localNpcs[key].Clear();
+                    npc?.Clear();
                     localNpcs.Remove(key);
                 }
             }
 
-            lock (Main.Opponents) foreach (KeyValuePair<long, SyncPed> opp in new Dictionary<long, SyncPed>(Main.Opponents)) if (!localOpps.ContainsKey(opp.Key)) Main.Opponents.Remove(opp.Key);
+            lock (Main.Opponents)
+            {
+                foreach (var key in Main.Opponents.Keys.ToList())
+                    if (!localOpps.ContainsKey(key)) Main.Opponents.Remove(key);
+            }
 
-            lock (Main.Npcs) foreach (KeyValuePair<string, SyncPed> npc in new Dictionary<string, SyncPed>(Main.Npcs)) if (!localNpcs.ContainsKey(npc.Key)) Main.Npcs.Remove(npc.Key);
+            lock (Main.Npcs)
+            {
+                foreach (var key in Main.Npcs.Keys.ToList())
+                    if (!localNpcs.ContainsKey(key)) Main.Npcs.Remove(key);
+            }
 
-            for (int i = 0; i < localOpps.Count; i++) localOpps.ElementAt(i).Value.DisplayLocally();
-
-            for (int i = 0; i < localNpcs.Count; i++) localNpcs.ElementAt(i).Value.DisplayLocally();
+            foreach (var opp in localOpps.Values) opp.DisplayLocally();
+            foreach (var npc in localNpcs.Values) npc.DisplayLocally();
 
             if (Main.PlayerSettings.SyncWorld)
             {
-                var list = new List<int>(localNpcs.Where(pair => pair.Value.Character != null).Select(pair => pair.Value.Character.Handle));
-                list.AddRange(localOpps.Where(pair => pair.Value.Character != null).Select(pair => pair.Value.Character.Handle));
-                list.Add(Game.Player.Character.Handle);
+                long localId = Main.LocalPlayerId;
+                var localPos = localPed.Position;
+                bool hasLowerIdNearby = false;
 
-                foreach (Ped ped in World.GetAllPeds()
-                    .OrderBy(p => (p.Position - Game.Player.Character.Position).Length())
-                    .Take(Main.PlayerSettings.MaxStreamedNpcs == 0 ? 10 : Main.PlayerSettings.MaxStreamedNpcs))
+                if (localId != 0)
                 {
-                    if (!list.Contains(ped.Handle))
+                    foreach (var opp in localOpps)
+                    {
+                        var oppPos = opp.Value.IsInVehicle ? opp.Value.VehiclePosition : opp.Value.Position;
+                        if (opp.Key < localId && oppPos.DistanceTo(localPos) < 220f)
+                        {
+                            hasLowerIdNearby = true;
+                            break;
+                        }
+                    }
+                }
+
+                IsZoneTrafficHost = !hasLowerIdNearby;
+                if (_wasZoneTrafficHost && !IsZoneTrafficHost)
+                {
+                    Main.SendWorldSharingStop();
+                }
+                _wasZoneTrafficHost = IsZoneTrafficHost;
+
+                int now = Game.GameTime;
+                if (IsZoneTrafficHost && now - _lastNpcSendTime >= 50)
+                {
+                    _lastNpcSendTime = now;
+
+                    var excluded = new HashSet<int> { localPed.Handle };
+                    foreach (var opp in localOpps.Values)
+                        if (opp.Character != null && opp.Character.Exists()) excluded.Add(opp.Character.Handle);
+                    foreach (var npc in localNpcs.Values)
+                        if (npc.Character != null && npc.Character.Exists()) excluded.Add(npc.Character.Handle);
+
+                    int maxNpcs = Main.PlayerSettings.MaxStreamedNpcs <= 0 ? 20 : Main.PlayerSettings.MaxStreamedNpcs;
+                    foreach (Ped ped in World.GetAllPeds()
+                        .Where(p => p != null && p.Exists() && !excluded.Contains(p.Handle))
+                        .OrderBy(p => (p.Position - localPos).LengthSquared())
+                        .Take(maxNpcs))
                     {
                         Main.SendPedData(ped);
                     }
                 }
+            }
+            else
+            {
+                IsZoneTrafficHost = true;
+                _wasZoneTrafficHost = true;
             }
 
             Main.SendPlayerData();

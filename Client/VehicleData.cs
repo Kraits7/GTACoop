@@ -142,6 +142,18 @@ namespace GTACoOp
         public VehicleLandingGearState LandingGearState { get; set; }
         [ProtoMember(23)]
         public int Livery { get; set; }
+        [ProtoMember(24)]
+        public int VehicleHandle { get; set; }
+        [ProtoMember(25)]
+        public bool IsAiming { get; set; }
+        [ProtoMember(26)]
+        public bool IsShooting { get; set; }
+        [ProtoMember(27)]
+        public LVector3 AimCoords { get; set; }
+        [ProtoMember(28)]
+        public int WeaponHash { get; set; }
+        [ProtoMember(29)]
+        public bool IsDucking { get; set; }
     }
 
     [Flags]
@@ -176,7 +188,9 @@ namespace GTACoOp
         IsGettingUp = 1u << 14,
         IsWalking = 1u << 15,
         IsRunning = 1u << 16,
-        IsSprinting = 1u << 17
+        IsSprinting = 1u << 17,
+        IsEnteringVehicle = 1u << 18,
+        IsExitingVehicle = 1u << 19
     }
 
     [ProtoContract]
@@ -212,6 +226,16 @@ namespace GTACoOp
         public float MoveBlendRatio { get; set; }
         [ProtoMember(15)]
         public int Armor { get; set; }
+        [ProtoMember(16)]
+        public int EnteringVehicleModel { get; set; }
+        [ProtoMember(17)]
+        public int EnteringVehicleSeat { get; set; }
+        [ProtoMember(18)]
+        public LVector3 EnteringVehiclePos { get; set; }
+        [ProtoMember(19)]
+        public string AnimDict { get; set; }
+        [ProtoMember(20)]
+        public string AnimName { get; set; }
     }
 
     [ProtoContract]
